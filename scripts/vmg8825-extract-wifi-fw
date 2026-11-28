@@ -57,6 +57,9 @@ case "${1:-}" in
 --restore)
 	echo "Reverting to default linux-firmware blobs..."
 	rm -f "/overlay/upper$FW_DIR/brcmfmac4366c-pcie.bin" "/overlay/upper$FW_DIR/brcmfmac43602-pcie.bin"
+	if [ -f /etc/sysupgrade.conf ]; then
+		sed -i '\|^/lib/firmware/brcm/brcmfmac4366c-pcie\.bin$|d; \|^/lib/firmware/brcm/brcmfmac43602-pcie\.bin$|d' /etc/sysupgrade.conf
+	fi
 	mount -o remount / 2>/dev/null || true
 	show_status
 	echo "Done! Reboot the router to reload default linux-firmware."
@@ -107,7 +110,8 @@ install_blob() {
 	ver=$(grep -aoE '10\.[0-9]+\.[0-9]+\.[0-9]+|7\.[0-9]+\.[0-9]+' "$src" 2>/dev/null | head -n 1 || true)
 	cp "$src" "$FW_DIR/$dst_name.tmp"
 	mv "$FW_DIR/$dst_name.tmp" "$FW_DIR/$dst_name"
-	echo "  [OK]   Installed $FW_DIR/$dst_name ($(wc -c < "$FW_DIR/$dst_name") bytes, fw=${ver:-unknown})"
+	grep -qxF "$FW_DIR/$dst_name" /etc/sysupgrade.conf 2>/dev/null || echo "$FW_DIR/$dst_name" >> /etc/sysupgrade.conf
+	echo "  [OK]   Installed $FW_DIR/$dst_name ($(wc -c < "$FW_DIR/$dst_name") bytes, fw=${ver:-unknown}, added to /etc/sysupgrade.conf)"
 	INSTALLED=$((INSTALLED + 1))
 }
 

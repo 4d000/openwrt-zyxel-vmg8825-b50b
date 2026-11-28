@@ -111,11 +111,34 @@ python3 vmg8825_factory_builder.py \
 4. Select `openwrt-vmg8825-b50b-*.ras.bin` and click **Upload**.
 5. **Do not power off the router.** The upload, NAND write, and reboot take **2 to 3 minutes**.
 6. Wait until your PC receives a DHCP lease in `192.168.1.x` and open **`https://192.168.1.1`** (accept the self-signed LuCI HTTPS certificate).
-7. Log in as `root` (blank password initially), immediately set a strong root password, and enable Wi-Fi under **Network → Wireless** (Wi-Fi is disabled by default on fresh OpenWrt installs).
-8. **Run your full NAND backup right away** from your PC:
+7. Log in as `root` (blank password initially) and immediately set a strong root password under **System → Administration**.
+
+### Step A4 — Enable Both Wi-Fi Radios (Required for 2.4 GHz & Best 5 GHz)
+- **Out of the box:** **5 GHz (`BCM43664`)** works immediately via official `linux-firmware` (`~427–515 Mbps`), while **2.4 GHz (`BCM43602a3`)** does not initialize with `linux-firmware` (upstream only ships `43602a1`, not `43602a3`).
+- **1-Command Fix (Legal Local Extraction — Persists Across Upgrades):**
+  If your router's untouched backup bank holds Zyxel `V5.13` OEM firmware, run this once via SSH:
+  ```bash
+  ssh root@192.168.1.1 "vmg8825-extract-wifi-fw && reboot"
+  ```
+  This legally copies your router's own March 2020 `4366c0` (5 GHz, `+8 dB` / `~551–600 Mbps`) and `43602a3` (2.4 GHz, `~151–195 Mbps`) blobs onto `/overlay` **and** registers them in `/etc/sysupgrade.conf` so they survive every future OpenWrt upgrade automatically.
+- **If your backup bank has Zyxel `V5.17`** (`vmg8825-extract-wifi-fw` skips `V5.17` `-noclminc` blobs automatically), extract them on your PC from any official Zyxel `V5.13` `.bin` instead:
+  ```bash
+  python3 vmg8825_factory_builder.py --oem V513ABNY2C0.bin --extract-wifi-fw ./wifi_fw
+  scp ./wifi_fw/brcmfmac*.bin root@192.168.1.1:/lib/firmware/brcm/
+  ssh root@192.168.1.1 '
+    echo "/lib/firmware/brcm/brcmfmac4366c-pcie.bin" >> /etc/sysupgrade.conf
+    echo "/lib/firmware/brcm/brcmfmac43602-pcie.bin" >> /etc/sysupgrade.conf
+    reboot
+  '
+  ```
+- After reboot, open **Network → Wireless** in LuCI: both **`radio0` (5 GHz)** and **`radio1` (2.4 GHz)** will appear. Set your country code, choose **WPA2-PSK (CCMP)**, and click **Enable**.
+
+### Step A5 — Back Up Your Factory NAND Partitions & Add the `kmod-*` Feed
+1. **Run your full NAND backup right away** from your PC (captures `mtd0_cferom.bin` + your untouched stock OEM bank):
    ```bash
    ./scripts/vmg8825_ssh_backup_and_install.sh backup root@192.168.1.1 ./vmg8825_backup --full
    ```
+2. *(Optional)* Add this repository's signed GitHub Pages `kmod-*` feed so you can install any of the 1,200+ kernel modules via `apk` — see [docs/PACKAGES_AND_UPDATES.md](PACKAGES_AND_UPDATES.md).
 
 ---
 
