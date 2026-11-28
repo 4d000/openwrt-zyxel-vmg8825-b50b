@@ -1,0 +1,10 @@
+#!/bin/sh
+# Point the custom bcm63xx_arm target kmod-* feed to GitHub Pages out of the box
+# so LuCI Package Manager and `apk update` work with zero manual setup.
+
+DISTFEEDS="/etc/apk/repositories.d/distfeeds.list"
+if [ -f "$DISTFEEDS" ]; then
+	sed -i 's|https://downloads.openwrt.org/snapshots/targets/bcm63xx_arm/generic/packages/packages.adb|https://4d000.github.io/openwrt-zyxel-vmg8825-b50b/targets/bcm63xx_arm/generic/packages/packages.adb|g' "$DISTFEEDS"
+fi
+
+exit 0
