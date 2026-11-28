@@ -112,8 +112,9 @@ jobs:
           cp target/linux/bcm63xx_arm/vmg8825-b50b.diffconfig .config
           echo "CONFIG_CCACHE=y" >> .config
           if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.build_all_kmods }}" = "true" ]; then
-            echo "Enabling CONFIG_ALL_KMODS=y for complete GitHub Pages kmod-* feed"
+            echo "Enabling CONFIG_ALL_KMODS=y and CONFIG_ALL_NONSHARED=y for complete GitHub Pages target feed"
             echo "CONFIG_ALL_KMODS=y" >> .config
+            echo "CONFIG_ALL_NONSHARED=y" >> .config
           else
             echo "Fast image build mode (CONFIG_ALL_KMODS disabled)"
           fi

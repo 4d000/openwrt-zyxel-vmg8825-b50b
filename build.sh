@@ -80,6 +80,7 @@ echo "[5/6] Configuring target (zyxel_vmg8825-b50b)..."
 cp target/linux/bcm63xx_arm/vmg8825-b50b.diffconfig .config
 if [ "$ALL_KMODS" = "1" ]; then
 	echo "CONFIG_ALL_KMODS=y" >> .config
+	echo "CONFIG_ALL_NONSHARED=y" >> .config
 fi
 make defconfig
 
