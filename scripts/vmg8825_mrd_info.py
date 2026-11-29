@@ -10,6 +10,7 @@ vs `--brand generic`) before building a `.ras.bin` image.
 Intentionally does NOT read, print, or derive passwords or private keys.
 
 SPDX-License-Identifier: GPL-2.0-only
+Copyright (C) 2026 4d000
 """
 
 import struct

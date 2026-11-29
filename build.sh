@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 4d000
 #
 # Reproducible local OpenWrt build script for Zyxel VMG8825-B50B (BCM63138).
 # Clones upstream OpenWrt at the pinned tested commit, applies the tiny

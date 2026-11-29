@@ -129,9 +129,10 @@ All benchmarks were measured on real VMG8825-B50B hardware (Linux 6.18.60, 4-cor
 
 ---
 
-## Legal Compliance & Licensing
+## Legal Compliance, Licensing & Attribution
 
-- **Code License:** All original OpenWrt target files, patches, DTS, scripts, and tooling in this repository are licensed under **GPL-2.0-only** (see [LICENSE](LICENSE)).
+- **Code License:** All original OpenWrt target files, patches, DTS, scripts, and tooling in this repository are licensed under **GPL-2.0-only** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
+- **Attribution:** Under GPL-2.0, forks, ports, and redistributions must preserve the [LICENSE](LICENSE), [NOTICE](NOTICE), and existing `Copyright (C) 2026 4d000` headers, document modifications, and publish modified source under GPL-2.0.
 - **Broadcom RDP / Runner Driver (`bcm63138_rdp/`):** Derived from Broadcom's official GPLv2-licensed BCM63138 SDK (published in Zyxel's GPL source release); every file carries Broadcom's `DUAL/GPL` header.
 - **Wi-Fi Firmware:** Public builds pull official upstream `linux-firmware` (`brcmfmac-firmware-4366c0-pcie` and `brcmfmac-firmware-43602a1-pcie`), redistributed under `LICENCE.broadcom_bcm43xx`.
 - **Zero Proprietary Blobs:** Broadcom's `cferam` bootloader and Zyxel's OEM Wi-Fi blobs are **never** stored or distributed in this repository or its releases. Users extract them strictly locally from their own hardware or official Zyxel firmware.

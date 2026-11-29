@@ -30,6 +30,7 @@ Supported modes:
        python3 vmg8825_factory_builder.py --inspect firmware.bin
 
 SPDX-License-Identifier: GPL-2.0-only
+Copyright (C) 2026 4d000
 """
 
 import argparse

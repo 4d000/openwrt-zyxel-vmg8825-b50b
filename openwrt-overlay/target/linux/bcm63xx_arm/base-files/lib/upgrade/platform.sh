@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 4d000
 
 RAMFS_COPY_BIN="bcm4908img dd expr grep head hexdump mtd mv sed sync tr ubidetach wc"
 

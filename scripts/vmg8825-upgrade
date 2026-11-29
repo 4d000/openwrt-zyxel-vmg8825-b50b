@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 4d000
 #
 # Zyxel VMG8825-B50B OpenWrt Updater
 # Checks the latest GitHub Release for openwrt-zyxel-vmg8825-b50b, downloads

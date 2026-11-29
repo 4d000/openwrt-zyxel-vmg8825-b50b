@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 4d000
 #
 # Optional on-router legal helper: extract the user's OWN CLM-enabled March 2020
 # Broadcom Wi-Fi firmware blobs (BCM43664 10.10.122.26 + BCM43602 7.76.6) from

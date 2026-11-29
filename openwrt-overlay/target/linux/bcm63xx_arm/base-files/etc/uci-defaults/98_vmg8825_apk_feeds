@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 4d000
 # Point the custom bcm63xx_arm target kmod-* feed to GitHub Pages out of the box
 # so LuCI Package Manager and `apk update` work with zero manual setup.
 
