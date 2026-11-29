@@ -98,7 +98,23 @@ if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
 fi
 echo "  SHA-256 OK: $ACTUAL"
 
-echo "[4/4] Starting sysupgrade (router will reboot automatically)..."
+echo "[4/4] Preparing sysupgrade..."
+if [ "$NO_SAVE" = "0" ] && [ -f /etc/apk/world ] && [ -f /rom/etc/apk/world ]; then
+	grep -vxFf /rom/etc/apk/world /etc/apk/world > /etc/config/vmg8825-user-packages.list 2>/dev/null || true
+	if [ -s /etc/config/vmg8825-user-packages.list ]; then
+		echo ""
+		echo "NOTE: Like all OpenWrt sysupgrades, extra packages installed via apk will be"
+		echo "      cleared and must be reinstalled after reboot (your /etc/config/* files"
+		echo "      and paths in /etc/sysupgrade.conf are preserved)."
+		echo "      Saved your extra package list to: /etc/config/vmg8825-user-packages.list"
+		echo "      After reboot, reinstall them with:"
+		echo "        apk update && xargs apk add < /etc/config/vmg8825-user-packages.list"
+		echo ""
+		sleep 3
+	fi
+fi
+
+echo "Starting sysupgrade (router will reboot automatically)..."
 if [ "$NO_SAVE" = "1" ]; then
 	exec sysupgrade -n "$TMP_DIR/${IMG_NAME}"
 else

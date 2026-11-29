@@ -213,7 +213,12 @@ Use this method for development, testing `initramfs.bin` in RAM without touching
 
 Once OpenWrt is installed on NAND, you **never** need `vmg8825_factory_builder.py` again for OpenWrt upgrades!
 
-`platform.sh` automatically rescues your router's own `cferam.XXX` from `mtd:bootfs`, flashes the new public GPLv2 `squashfs.bin`, and writes `cferam.(max+1)` back uncompressed (`-o compr=none`) while preserving `/etc/config` and SSH keys.
+`platform.sh` automatically rescues your router's own `cferam.XXX` from `mtd:bootfs`, flashes the new public GPLv2 `squashfs.bin`, and writes `cferam.(max+1)` back cleanly while preserving `/etc/config`, SSH keys, and any paths listed in `/etc/sysupgrade.conf` (including extracted Wi-Fi blobs).
+
+> **Important (Standard OpenWrt Behavior):** Like all OpenWrt `sysupgrade` operations, **extra packages installed via `apk` after flashing** (such as `luci-app-adguardhome`, `luci-app-samba4`, `htop`, etc.) are wiped when `/overlay` is refreshed and must be reinstalled after reboot. Non-UCI config folders outside `/etc/config/` (for example `/etc/adguardhome`) must be added to `/etc/sysupgrade.conf` if you want them preserved. When using `vmg8825-upgrade`, your extra package list is automatically saved to `/etc/config/vmg8825-user-packages.list` so you can reinstall everything after reboot with:
+> ```sh
+> apk update && xargs apk add < /etc/config/vmg8825-user-packages.list
+> ```
 
 ### Method 1 — LuCI Web GUI (1-Click)
 1. Download `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` from **[Releases](../../releases)**.

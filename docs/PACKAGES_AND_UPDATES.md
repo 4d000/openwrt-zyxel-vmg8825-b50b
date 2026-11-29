@@ -115,7 +115,11 @@ vmg8825-upgrade --no-save
 1. `platform.sh` rescues your router's **own** `cferam.XXX` from `mtd:bootfs` before erasing anything (if missing, it aborts before touching flash).
 2. It flashes the new kernel (`vmlinux.lz`) into `bootfs`, mounts `bootfs` with **`-o compr=none`** (required by Broadcom `cferom`), and restores your `cferam.(max+1)`.
 3. `nand_do_upgrade` writes the new UBI SquashFS `rootfs` while preserving UBI wear-leveling counters and your `/etc/config` backup archive.
-4. Note that extra packages installed via `apk` after flashing are stored in `/overlay` and should be reinstalled after a firmware upgrade (you can save your installed package list first via `apk info > /etc/config/installed-packages.txt`).
+4. **Important — Extra Packages & Custom Configs:** Like all OpenWrt `sysupgrade` operations, extra packages installed via `apk` after flashing (e.g., `luci-app-adguardhome`, `luci-app-samba4`, `htop`) are cleared when `/overlay` is refreshed and must be reinstalled after reboot. `vmg8825-upgrade` automatically saves your extra package list to `/etc/config/vmg8825-user-packages.list` before upgrading so you can reinstall them in one command after reboot:
+   ```sh
+   apk update && xargs apk add < /etc/config/vmg8825-user-packages.list
+   ```
+   *(If a service stores config outside `/etc/config/` — such as `/etc/adguardhome` — add its path to `/etc/sysupgrade.conf` once so `sysupgrade` keeps it.)*
 
 ---
 
