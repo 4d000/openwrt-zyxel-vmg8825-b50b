@@ -34,6 +34,15 @@ jobs:
           fi
           echo "Latest upstream OpenWrt release: $TAG ($PUB)"
 
+          # Ignore older v24.x / v25.x maintenance releases (Linux 6.6 / 6.12);
+          # this port targets Linux 6.18+ (OpenWrt v26.x+ / main).
+          case "$TAG" in
+            v2[0-5].*)
+              echo "Skipping ${TAG} (older pre-v26 branch; port is already on Linux 6.18)."
+              exit 0
+              ;;
+          esac
+
           TITLE="Upstream OpenWrt release available: ${TAG}"
 
           # Check if an issue (open or closed) already exists for this tag so we never duplicate

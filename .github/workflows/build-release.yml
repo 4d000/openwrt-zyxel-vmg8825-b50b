@@ -87,9 +87,9 @@ jobs:
             openwrt-src/staging_dir/host
             openwrt-src/staging_dir/hostpkg
             ~/.ccache
-          key: openwrt-vmg8825-${{ env.OPENWRT_COMMIT }}-${{ hashFiles('openwrt-overlay/target/linux/bcm63xx_arm/vmg8825-b50b.diffconfig', 'openwrt-overlay/target/linux/bcm63xx_arm/config-6.18') }}
+          key: openwrt-vmg8825-${{ inputs.openwrt_ref || env.OPENWRT_COMMIT }}-${{ hashFiles('openwrt-overlay/target/linux/bcm63xx_arm/vmg8825-b50b.diffconfig', 'openwrt-overlay/target/linux/bcm63xx_arm/config-6.18') }}
           restore-keys: |
-            openwrt-vmg8825-${{ env.OPENWRT_COMMIT }}-
+            openwrt-vmg8825-${{ inputs.openwrt_ref || env.OPENWRT_COMMIT }}-
 
       - name: Inject persistent apk signing key (optional APK_SIGN_KEY secret)
         env:
