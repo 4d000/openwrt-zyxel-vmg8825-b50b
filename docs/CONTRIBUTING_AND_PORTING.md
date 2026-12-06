@@ -50,7 +50,28 @@ cd openwrt-zyxel-vmg8825-b50b
 
 ---
 
-## 3. Open Technical Roadmap (Where Help Is Needed Most!)
+## 3. Updating to Newer Upstream OpenWrt & Kernel Releases
+
+This repository pins upstream OpenWrt to a tested commit (`OPENWRT_COMMIT` in `build.sh` and `.github/workflows/build-release.yml`) so releases stay reproducible and never break unexpectedly.
+
+### Same-Kernel Updates (Linux `6.18.x` / OpenWrt `v26.x` on `6.18`)
+1. Run a **dry-run compile** in GitHub Actions (**Actions → Build OpenWrt Release & kmod Feed → Run workflow**) with:
+   - `openwrt_ref`: target tag, branch, or commit (e.g., `v26.x.y` or `main`)
+   - `build_all_kmods`: `false` (fast check)
+   - `skip_release`: `true`
+2. Most `6.18.x` point updates compile cleanly as-is (at worst a minor hunk refresh on `patches/upstream/001-bcm63xx-arm-openwrt-integration.patch` or `mac80211` patches `872`–`877`).
+3. Once verified on real hardware, update `OPENWRT_COMMIT` in `build.sh` and `.github/workflows/build-release.yml` and push a new release tag.
+
+### Major Kernel Jumps (e.g., Linux `6.18` → `6.20` / `7.x`)
+A major kernel bump requires a short manual rebase:
+1. Update `KERNEL_PATCHVER` in `openwrt-overlay/target/linux/bcm63xx_arm/Makefile` and rename `config-6.18` + `patches-6.18/` to match the new kernel version.
+2. Refresh any conflicting patches in `patches-6.x/` (`700`–`710`) and `package/kernel/mac80211/patches/brcm/` (`872`–`877`).
+3. Update `bcm63138_conduit.c` / `bcm63138_flow_offload.c` if upstream Linux changed `net_device` or `nf_flow_table` APIs.
+4. Test-boot `initramfs.bin` via CFE TFTP (or flash onto the inactive bank) before publishing a new release.
+
+---
+
+## 4. Open Technical Roadmap (Where Help Is Needed Most!)
 
 ### 1. SFP Cage SerDes Bring-Up (High Impact)
 - **Current status:** `kmod-sfp`, `i2c-gpio` bit-banged SFP I2C bus, TX-disable / LOS / MOD-DEF0 GPIOs, and SFP module EEPROM/DOM detection are already wired in the Device Tree (`bcm63138-zyxel-vmg8825-b50b.dts`).
@@ -78,7 +99,7 @@ Great candidate sibling devices sharing **BCM63138**:
 
 ---
 
-## 4. Pull Request & Legal Policy (Strictly Enforced)
+## 5. Pull Request & Legal Policy (Strictly Enforced)
 
 To keep this repository 100% legal and safe for everyone:
 1. **NEVER commit proprietary binaries** (`cferam*`, Broadcom OEM `rtecdc.bin` / `brcmfmac*.bin`, stock Zyxel `.bin` images, or closed-source xDSL/VoIP blobs).
