@@ -93,9 +93,11 @@ Standard Zyxel CFE commands (available on stock locked CFE):
 - `ATGO` — Continue booting from flash (or from TFTP host if host boot is enabled).
 - `ATSR` — Reboot the router.
 
-Advanced commands (unlocked when **Engineer Debug Mode / `EngDbgFlag`** is enabled, e.g. via `zyeng` from [`bmork/zyxel-hacks`](https://github.com/bmork/zyxel-hacks) on Multiboot 1.6, or `ATEN`):
+Advanced commands (unlocked on VMG8825-B50B `CFE 1.0.38-118.8` / Multiboot 1.3 via `ATSE VMG8825_B50B` + `ATEN 1 <key>`):
+- `ATBT 1` — Enable block0 write access (required before `ATIP` can save bootline changes; otherwise `ATIP` fails with `Block0 is forbidden to write!`).
 - `ATIP` — Configure Board/Host IP, switch `Run from flash/host/tftp` (`f` ↔ `h`), set `Default host run file name` to `vmlinux.elf` (built with `vmg8825_factory_builder.py --make-tftp-elf <initramfs.bin> -o vmlinux.elf` at `0x04000000`), or flip `Boot image` (`0`=latest, `1`=previous bank) to boot the untouched backup bank.
-- `ATBP` / `ATNR` — Inspect/modify board parameters and NVRAM settings, plus enables CFE's built-in HTTP recovery page (`http://192.168.1.1`).
+- `ATBP` / `ATWZ` — Inspect/modify board parameters and NVRAM manufacturer data (MAC, Country Code, `EngDbgFlag`, FeatureBit).
+- `ATLD` / `ATRF` / `ATER` / `ATWF` — TFTP download to RAM, read/dump flash, erase NAND blocks, and write RAM to flash.
 
 ---
 

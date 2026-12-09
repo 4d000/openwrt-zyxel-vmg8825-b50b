@@ -215,14 +215,23 @@ Stock Zyxel CFE locks out host TFTP RAM boot and advanced debug commands by defa
    ```
    Place `vmlinux.elf` in your TFTP server root (e.g., PC Ethernet set to `192.168.1.33/24` or `192.168.1.100/24`).
 
-2. **Enable CFE Engineer Debug Mode (`EngDbgFlag`):**
-   - **Easiest method (Multiboot 1.6):** Run the community `zyeng` multicast tool from [`bmork/zyxel-hacks`](https://github.com/bmork/zyxel-hacks) on a Linux PC connected to a LAN port while powering on the router — it flips `EngDbgFlag` in NVRAM automatically during Multiboot 1.6 startup.
-   - **Alternative:** If you already have the `ATSE`/`ATEN` debug key for your board, run `ATEN 1,<key>` at the `CFE>` prompt.
-   - Once debug mode is active, CFE unlocks **`ATIP`**, **`ATBP`**, **`ATNR`**, and CFE's built-in **HTTP recovery page** (`http://192.168.1.1` when holding Reset at power-on with PC at `192.168.1.2/24`).
-
-3. **Configure TFTP Host Boot with `ATIP` and Boot with `ATGO`:**
-   At the unlocked `CFE>` prompt, run `ATIP` and set:
+2. **Enable CFE Debug Mode (`ATEN`):**
+   On VMG8825-B50B (`CFE 1.0.38-118.8`, Multiboot 1.3), query your board's seed and unlock the extended CFE command set:
    ```text
+   CFE> ATSE VMG8825_B50B
+   <36-hex-char seed>
+   OK
+   CFE> ATEN 1 <key>
+   OK
+   ```
+   *(Note the space between `1` and `<key>`. Once unlocked, CFE unlocks `ATBT`, `ATIP`, `ATBP`, `ATWZ`, `ATLD`, `ATRF`, `ATER`, `ATWF`, etc.)*
+
+3. **Enable Block0 Write (`ATBT 1`), Configure TFTP Host Boot (`ATIP`), and Boot (`ATGO`):**
+   `ATIP` will fail with `Block0 is forbidden to write!` unless you enable block0 writes first with `ATBT 1`:
+   ```text
+   CFE> ATBT 1
+   current boot block flag is 1.
+   OK
    CFE> ATIP
    Board IP address                  : 192.168.1.1:ffffff00
    Host IP address                   : 192.168.1.100
@@ -235,7 +244,7 @@ Stock Zyxel CFE locks out host TFTP RAM boot and advanced debug commands by defa
    ```
    *(You can also change `Boot image` from `0` to `1` here to temporarily boot your untouched second NAND bank!)*
 
-   Then run **`ATGO`** — CFE downloads `vmlinux.elf` over TFTP to `0x04000000` and boots OpenWrt `initramfs` directly into RAM without touching NAND! *(Remember to switch `Run from flash/host/tftp` back to `f` via `ATIP` once you're done so the router boots normally from NAND.)*
+   Then run **`ATGO`** — CFE downloads `vmlinux.elf` over TFTP to `0x04000000` and boots OpenWrt `initramfs` directly into RAM without touching NAND! *(Remember to run `ATBT 1` + `ATIP` to switch `Run from flash/host/tftp` back to `f` once you're done so the router boots normally from NAND.)*
 
 4. **Flash Permanently or Repair NAND from OpenWrt `initramfs`:**
    Once OpenWrt `initramfs` is running in RAM, you have full Linux `mtd`, `ubiformat`, and `sysupgrade` tools. To flash OpenWrt permanently, copy your assembled `.ras.bin` over with `scp -O` and run `sysupgrade`:
