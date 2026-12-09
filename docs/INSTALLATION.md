@@ -124,13 +124,14 @@ python3 vmg8825_factory_builder.py \
 - **If your backup bank has Zyxel `V5.17`** (`vmg8825-extract-wifi-fw` skips `V5.17` `-noclminc` blobs automatically), extract them on your PC from any official Zyxel `V5.13` `.bin` instead:
   ```bash
   python3 vmg8825_factory_builder.py --oem V513ABNY2C0.bin --extract-wifi-fw ./wifi_fw
-  scp ./wifi_fw/brcmfmac*.bin root@192.168.1.1:/lib/firmware/brcm/
+  scp -O ./wifi_fw/brcmfmac*.bin root@192.168.1.1:/lib/firmware/brcm/
   ssh root@192.168.1.1 '
     echo "/lib/firmware/brcm/brcmfmac4366c-pcie.bin" >> /etc/sysupgrade.conf
     echo "/lib/firmware/brcm/brcmfmac43602-pcie.bin" >> /etc/sysupgrade.conf
     reboot
   '
   ```
+  *(Note: Use `scp -O` for legacy SCP protocol since OpenWrt Dropbear does not include `sftp-server` by default; if you prefer SFTP/WinSCP, run `apk add openssh-sftp-server` on the router first.)*
 - After reboot, open **Network → Wireless** in LuCI: both **`radio0` (5 GHz)** and **`radio1` (2.4 GHz)** will appear. Set your country code, choose **WPA2-PSK (CCMP)**, and click **Enable**.
 
 ### Step A5 — Back Up Your Factory NAND Partitions & Add the `kmod-*` Feed
@@ -179,33 +180,39 @@ Upload `openwrt-vmg8825-b50b-factory.ras.bin` in the Zyxel Web GUI (**Maintenanc
 
 ---
 
-## Path C: Serial UART / CFE TFTP Install or Recovery
+## Path C: Serial UART / Zyxel CFE Install or Recovery
 
-Use this method for development, testing `initramfs.bin` in RAM without touching NAND, or recovering from a failed flash.
+Use this method for recovering from a failed flash, or for developers testing `initramfs.bin` in RAM without touching NAND.
 
 ### UART Hardware Connection
 - **Voltage:** **3.3V TTL ONLY** (never connect 5V or RS-232 — it will damage the SoC!).
 - **Settings:** `115200` baud, `8N1`, no hardware/software flow control.
 - Connect **GND**, **TX**, and **RX** to the 4-pin UART header on the mainboard (leave **VCC** disconnected!).
+- Power on the router and press any key rapidly in the serial console to stop at the Zyxel **`CFE>`** prompt (`ATHE` lists available `AT*` commands).
 
-### Option C1 — Boot OpenWrt `initramfs.bin` in RAM (Non-Destructive)
-1. Set your PC's Ethernet interface to static IP **`192.168.1.100/24`** and serve `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-initramfs.bin` via a TFTP server.
-2. Power on the router and press any key rapidly in the serial console to stop at the **`CFE>`** prompt.
-3. Boot `initramfs` in RAM:
+### Option C1 — Flash `.ras.bin` or Official OEM `.bin` via TFTP (`ATUR`, No CFE Unlock Needed)
+Stock Zyxel CFE uses Zyxel's `AT*` command set (`ATMB, ATSH, ATGO, ATSE, ATEN, ATPH, ATBL, ATSR, ATUR, ATHE`). **`ATUR`** flashes a complete Zyxel-header image (either an official OEM `.bin` or an OpenWrt `.ras.bin` assembled with `vmg8825_factory_builder.py`):
+1. Set your PC's Ethernet interface to static IP **`192.168.1.100/24`** and serve `openwrt-vmg8825-b50b-factory.ras.bin` (or an official Zyxel OEM `.bin`) via TFTP.
+2. At the Zyxel CFE prompt, run:
    ```text
-   CFE> b 192.168.1.100:openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-initramfs.bin
+   CFE> ATUR 192.168.1.100:openwrt-vmg8825-b50b-factory.ras.bin
    ```
-4. Once OpenWrt boots in RAM, back up NAND if you haven't already, then copy your assembled `.ras.bin` (which includes `cferam.000`) to `/tmp` and flash permanently:
+3. Wait for the NAND write to complete, then reboot with:
+   ```text
+   CFE> ATSR
+   ```
+> **Note:** `ATUR` validates the Zyxel `vZyToken` header and will reject a raw `initramfs.bin` or `squashfs.bin` with `Illegal Zyxel image header of whole flash image!`. Always pass a `.ras.bin` (built with `vmg8825_factory_builder.py`) or an official Zyxel OEM `.bin` to `ATUR`.
+
+### Option C2 — Boot Raw `initramfs.bin` in RAM / Full Recovery (Requires CFE Engineer Debug Mode)
+Stock Zyxel CFE locks out host TFTP RAM boot and advanced debug commands by default. If you need to boot a raw `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-initramfs.bin` directly into RAM (for development or recovering from a corrupted NAND partition where `ATUR` fails):
+1. **Enable CFE Engineer Debug Mode (`EngDbgFlag`):** On Zyxel CFE with **Multiboot 1.6**, you can set the Engineer Debug Flag in NVRAM using the community `zyeng` multicast tool from [`bmork/zyxel-hacks`](https://github.com/bmork/zyxel-hacks) (run on a Linux PC connected to LAN while powering on the router), or via `ATEN` if you have CFE debug access.
+2. Once debug mode is active in CFE, you unlock **`ATIP`** (change boot mode from `f` flash to `h` host TFTP), **`ATBP`** (board/boot parameters), **`ATNR`**, and CFE's built-in **HTTP recovery page** (`http://192.168.1.1` when holding Reset at power-on with PC at `192.168.1.2/24`).
+3. With host TFTP boot (`h`) configured to serve `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-initramfs.bin` from your TFTP server (`192.168.1.100`), run **`ATGO`** to boot OpenWrt directly into RAM without touching NAND.
+4. Once OpenWrt `initramfs` is running in RAM, you can inspect/repair NAND (`mtd`, `ubinfo`) or copy your `.ras.bin` over with `scp -O` and flash permanently:
    ```bash
-   scp openwrt-vmg8825-b50b-factory.ras.bin root@192.168.1.1:/tmp/fw.ras.bin
+   scp -O openwrt-vmg8825-b50b-factory.ras.bin root@192.168.1.1:/tmp/fw.ras.bin
    ssh root@192.168.1.1 'sysupgrade -n /tmp/fw.ras.bin'
    ```
-
-### Option C2 — CFE Web Recovery (If Router Won't Boot)
-1. Set your PC's Ethernet interface to **`192.168.1.2/24`**.
-2. Power off the router, hold the recessed **Reset** button, power on, and hold Reset for ~10–15 seconds until CFE enters recovery mode.
-3. Open `http://192.168.1.1` in a browser and upload an official Zyxel OEM `.bin` (or your assembled `.ras.bin`).
-4. Alternatively, from the `CFE>` serial prompt, you can switch back to the untouched second NAND bank using CFE's image selection command (`a` / `c`).
 
 ---
 

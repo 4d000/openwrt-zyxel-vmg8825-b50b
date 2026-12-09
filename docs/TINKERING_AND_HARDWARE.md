@@ -81,17 +81,21 @@ python3 scripts/vmg8825_factory_builder.py --inspect firmware.bin
 
 ---
 
-## 4. Serial UART & CFE Bootloader Cheatsheet
+## 4. Serial UART & Zyxel CFE Bootloader Cheatsheet
 
 - **Interface:** 3.3V TTL UART (**never 5V!**), `115200 8N1`, no flow control.
-- Press any key immediately at power-on to break into the `CFE>` prompt.
+- Press any key immediately at power-on to break into the Zyxel `CFE>` prompt (`AT*` command set).
 
-Useful CFE commands:
-- `p` — Print bootline and board parameters (shows active boot image, IP addresses, Board ID).
-- `b 192.168.1.100:openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-initramfs.bin` — Boot OpenWrt `initramfs.bin` directly in RAM over TFTP (non-destructive!).
-- `a` — Select which firmware partition (`1` = latest, `2` = previous/backup bank) CFE boots next (great way to jump back to your untouched stock bank!).
-- `f 192.168.1.100:firmware.bin` — Flash a `.ras.bin` / OEM `.bin` over TFTP.
-- `reset` — Reboot the board.
+Standard Zyxel CFE commands (available on stock locked CFE):
+- `ATHE` — List available CFE `AT*` commands.
+- `ATSH` — Print hardware/system info (Board ID, Model ID, MAC, firmware version).
+- `ATUR 192.168.1.100:firmware.ras.bin` — Download and flash a Zyxel-header `.ras.bin` or official OEM `.bin` over TFTP *(rejects raw `initramfs.bin` without a Zyxel `vZyToken` header)*.
+- `ATGO` — Continue booting from flash (or from TFTP host if host boot is enabled).
+- `ATSR` — Reboot the router.
+
+Advanced commands (unlocked when **Engineer Debug Mode / `EngDbgFlag`** is enabled, e.g. via `zyeng` from [`bmork/zyxel-hacks`](https://github.com/bmork/zyxel-hacks) on Multiboot 1.6):
+- `ATIP` — Change boot source between flash (`f`) and host TFTP (`h`) to boot `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-initramfs.bin` directly in RAM via `ATGO`.
+- `ATBP` / `ATNR` — Inspect/modify boot parameters and NVRAM settings, plus enables CFE's built-in HTTP recovery page (`http://192.168.1.1`).
 
 ---
 

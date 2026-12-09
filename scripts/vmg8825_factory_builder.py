@@ -503,7 +503,7 @@ def cmd_extract_wifi_fw(oem_path: str, out_dir: str):
     if extracted == 0:
         sys.exit("ERROR: No CLM-enabled Wi-Fi blobs were extracted (use a Zyxel V5.13 OEM .bin).")
     print(f"\nDone! Copy these files to /lib/firmware/brcm/ on your router and reboot:")
-    print(f"  scp {out_dir}/brcmfmac*.bin root@192.168.1.1:/lib/firmware/brcm/")
+    print(f"  scp -O {out_dir}/brcmfmac*.bin root@192.168.1.1:/lib/firmware/brcm/")
 
 
 def main():

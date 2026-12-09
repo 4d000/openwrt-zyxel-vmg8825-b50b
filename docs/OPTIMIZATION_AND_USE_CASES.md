@@ -50,7 +50,7 @@ python3 scripts/vmg8825_factory_builder.py \
   --oem /path/to/V513ABNY2C0.bin \
   --extract-wifi-fw ./wifi_fw
 
-scp ./wifi_fw/brcmfmac*.bin root@192.168.1.1:/lib/firmware/brcm/
+scp -O ./wifi_fw/brcmfmac*.bin root@192.168.1.1:/lib/firmware/brcm/
 ssh root@192.168.1.1 reboot
 ```
 
