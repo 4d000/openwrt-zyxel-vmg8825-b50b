@@ -204,11 +204,41 @@ Stock Zyxel CFE uses Zyxel's `AT*` command set (`ATMB, ATSH, ATGO, ATSE, ATEN, A
 > **Note:** `ATUR` validates the Zyxel `vZyToken` header and will reject a raw `initramfs.bin` or `squashfs.bin` with `Illegal Zyxel image header of whole flash image!`. Always pass a `.ras.bin` (built with `vmg8825_factory_builder.py`) or an official Zyxel OEM `.bin` to `ATUR`.
 
 ### Option C2 — Boot Raw `initramfs.bin` in RAM / Full Recovery (Requires CFE Engineer Debug Mode)
-Stock Zyxel CFE locks out host TFTP RAM boot and advanced debug commands by default. If you need to boot a raw `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-initramfs.bin` directly into RAM (for development or recovering from a corrupted NAND partition where `ATUR` fails):
-1. **Enable CFE Engineer Debug Mode (`EngDbgFlag`):** On Zyxel CFE with **Multiboot 1.6**, you can set the Engineer Debug Flag in NVRAM using the community `zyeng` multicast tool from [`bmork/zyxel-hacks`](https://github.com/bmork/zyxel-hacks) (run on a Linux PC connected to LAN while powering on the router), or via `ATEN` if you have CFE debug access.
-2. Once debug mode is active in CFE, you unlock **`ATIP`** (change boot mode from `f` flash to `h` host TFTP), **`ATBP`** (board/boot parameters), **`ATNR`**, and CFE's built-in **HTTP recovery page** (`http://192.168.1.1` when holding Reset at power-on with PC at `192.168.1.2/24`).
-3. With host TFTP boot (`h`) configured to serve `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-initramfs.bin` from your TFTP server (`192.168.1.100`), run **`ATGO`** to boot OpenWrt directly into RAM without touching NAND.
-4. Once OpenWrt `initramfs` is running in RAM, you can inspect/repair NAND (`mtd`, `ubinfo`) or copy your `.ras.bin` over with `scp -O` and flash permanently:
+Stock Zyxel CFE locks out host TFTP RAM boot and advanced debug commands by default. If you need to boot `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-initramfs.bin` directly into RAM (for development, inspecting/erasing a bad NAND bank, or recovering when `ATUR` fails):
+
+1. **Wrap `initramfs.bin` into a CFE-bootable ARM ELF (`0x04000000`):**
+   Zyxel CFE's `ATGO` TFTP loader expects a 32-bit little-endian ARM ELF (load & entry address `0x04000000`), not raw `initramfs.bin`. Wrap it with zero extra tools using:
+   ```bash
+   python3 scripts/vmg8825_factory_builder.py \
+     --make-tftp-elf openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-initramfs.bin \
+     -o vmlinux.elf
+   ```
+   Place `vmlinux.elf` in your TFTP server root (e.g., PC Ethernet set to `192.168.1.33/24` or `192.168.1.100/24`).
+
+2. **Enable CFE Engineer Debug Mode (`EngDbgFlag`):**
+   - **Easiest method (Multiboot 1.6):** Run the community `zyeng` multicast tool from [`bmork/zyxel-hacks`](https://github.com/bmork/zyxel-hacks) on a Linux PC connected to a LAN port while powering on the router — it flips `EngDbgFlag` in NVRAM automatically during Multiboot 1.6 startup.
+   - **Alternative:** If you already have the `ATSE`/`ATEN` debug key for your board, run `ATEN 1,<key>` at the `CFE>` prompt.
+   - Once debug mode is active, CFE unlocks **`ATIP`**, **`ATBP`**, **`ATNR`**, and CFE's built-in **HTTP recovery page** (`http://192.168.1.1` when holding Reset at power-on with PC at `192.168.1.2/24`).
+
+3. **Configure TFTP Host Boot with `ATIP` and Boot with `ATGO`:**
+   At the unlocked `CFE>` prompt, run `ATIP` and set:
+   ```text
+   CFE> ATIP
+   Board IP address                  : 192.168.1.1:ffffff00
+   Host IP address                   : 192.168.1.100
+   Gateway IP address                :
+   Run from flash/host/tftp (f/h/c)  : h
+   Default host run file name        : vmlinux.elf
+   Default host flash file name      : bcm963xx_fs_kernel
+   Boot delay (0-9 seconds)          : 0
+   Boot image (0=latest, 1=previous) : 0
+   ```
+   *(You can also change `Boot image` from `0` to `1` here to temporarily boot your untouched second NAND bank!)*
+
+   Then run **`ATGO`** — CFE downloads `vmlinux.elf` over TFTP to `0x04000000` and boots OpenWrt `initramfs` directly into RAM without touching NAND! *(Remember to switch `Run from flash/host/tftp` back to `f` via `ATIP` once you're done so the router boots normally from NAND.)*
+
+4. **Flash Permanently or Repair NAND from OpenWrt `initramfs`:**
+   Once OpenWrt `initramfs` is running in RAM, you have full Linux `mtd`, `ubiformat`, and `sysupgrade` tools. To flash OpenWrt permanently, copy your assembled `.ras.bin` over with `scp -O` and run `sysupgrade`:
    ```bash
    scp -O openwrt-vmg8825-b50b-factory.ras.bin root@192.168.1.1:/tmp/fw.ras.bin
    ssh root@192.168.1.1 'sysupgrade -n /tmp/fw.ras.bin'

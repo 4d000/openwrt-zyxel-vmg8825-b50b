@@ -29,6 +29,11 @@ Supported modes:
   4. Firmware inspection (header, CRC32, Model ID, bootfs contents):
        python3 vmg8825_factory_builder.py --inspect firmware.bin
 
+  5. Wrap OpenWrt `initramfs.bin` into a Zyxel CFE TFTP-bootable ARM ELF (`0x04000000`):
+       python3 vmg8825_factory_builder.py \\
+         --make-tftp-elf openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-initramfs.bin \\
+         -o vmlinux.elf
+
 SPDX-License-Identifier: GPL-2.0-only
 Copyright (C) 2026 4d000
 """
@@ -506,17 +511,63 @@ def cmd_extract_wifi_fw(oem_path: str, out_dir: str):
     print(f"  scp -O {out_dir}/brcmfmac*.bin root@192.168.1.1:/lib/firmware/brcm/")
 
 
+def cmd_make_tftp_elf(initramfs_path: str, out_path: str, load_addr: int = 0x04000000):
+    """Wrap raw OpenWrt initramfs.bin into a 32-bit LE ARM ELF for Zyxel CFE ATGO TFTP boot."""
+    payload = open(initramfs_path, "rb").read()
+    if len(payload) < 65536:
+        sys.exit(f"ERROR: {initramfs_path} looks too small ({len(payload)} bytes) to be an initramfs image.")
+    ehdr_size = 52
+    phdr_size = 32
+    data_off = ehdr_size + phdr_size  # 0x54
+    ehdr = struct.pack(
+        "<16sHHIIIIIHHHHHH",
+        b"\x7fELF\x01\x01\x01\x61" + b"\x00" * 8,  # ELF32, LE, v1, ARM ABI
+        2,          # ET_EXEC
+        40,         # EM_ARM
+        1,          # EV_CURRENT
+        load_addr,  # e_entry
+        ehdr_size,  # e_phoff
+        0,          # e_shoff
+        0,          # e_flags
+        ehdr_size,  # e_ehsize
+        phdr_size,  # e_phentsize
+        1,          # e_phnum
+        0,          # e_shentsize
+        0,          # e_shnum
+        0,          # e_shstrndx
+    )
+    phdr = struct.pack(
+        "<IIIIIIII",
+        1,              # PT_LOAD
+        data_off,       # p_offset
+        load_addr,      # p_vaddr
+        load_addr,      # p_paddr
+        len(payload),   # p_filesz
+        len(payload),   # p_memsz
+        7,              # PF_R | PF_W | PF_X
+        4,              # p_align
+    )
+    with open(out_path, "wb") as f:
+        f.write(ehdr)
+        f.write(phdr)
+        f.write(payload)
+    print(f"Wrote {out_path} ({len(ehdr) + len(phdr) + len(payload)} bytes, ELF32 ARM entry=0x{load_addr:08x})")
+    print("Serve this file via TFTP and boot from unlocked Zyxel CFE with ATIP (Run=h) + ATGO.")
+
+
 def main():
     p = argparse.ArgumentParser(
         description="Build a legal, Web-GUI-flashable OpenWrt .ras.bin for Zyxel VMG8825-B50B"
     )
     p.add_argument("--inspect", metavar="IMAGE", help="Inspect any Zyxel/OpenWrt firmware image and exit")
+    p.add_argument("--make-tftp-elf", metavar="INITRAMFS",
+                   help="Wrap OpenWrt initramfs.bin into a CFE TFTP-bootable ARM ELF (0x04000000) and exit")
     p.add_argument("--oem", help="Path to your official Zyxel VMG8825-B50B OEM firmware (.bin)")
     p.add_argument("--cferam", help="Alternative to --oem: path to cferam.XXX extracted directly from your router via SSH")
     p.add_argument("--openwrt", help="Path to public OpenWrt squashfs.bin (or .ras.bin)")
     p.add_argument("--extract-wifi-fw", metavar="OUTDIR",
                    help="Extract optional CLM-enabled V5.13 Wi-Fi blobs from --oem into OUTDIR and exit")
-    p.add_argument("-o", "--output", default="openwrt-vmg8825-b50b-factory.ras.bin", help="Output .ras.bin path")
+    p.add_argument("-o", "--output", default="openwrt-vmg8825-b50b-factory.ras.bin", help="Output file path")
     p.add_argument("--brand", choices=["auto", "wind3", "generic"], default="auto",
                    help="Target router brand header: auto (copy from --oem), wind3 (ABLZ / 4543), or generic (ABNY / 454A)")
     p.add_argument("--fw-version", help="Override Zyxel fw-version string (default: derived from --brand or --oem)")
@@ -525,6 +576,11 @@ def main():
 
     if args.inspect:
         cmd_inspect(args.inspect)
+        return
+
+    if args.make_tftp_elf:
+        out = args.output if args.output != "openwrt-vmg8825-b50b-factory.ras.bin" else "vmlinux.elf"
+        cmd_make_tftp_elf(args.make_tftp_elf, out)
         return
 
     if args.extract_wifi_fw:
