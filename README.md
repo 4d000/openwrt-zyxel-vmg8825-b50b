@@ -91,7 +91,7 @@ All benchmarks were measured on real VMG8825-B50B hardware (Linux 6.18.60, 4-cor
 | **WAN ↔ LAN NAT (4× TCP)** | 944.9 Mbps | **942.0 Mbps** (`~7%` CPU) | **942.0 Mbps** (`~7%` CPU) |
 | **5 GHz Wi-Fi DL (1× / 4× TCP)** | 638.7 / 655.0 Mbps | ~427 / ~515 Mbps | **551.3 / 578.5 Mbps** |
 | **5 GHz Wi-Fi UL (1× / 4× / 8× TCP)** | 604.8 / 501.4 / 493.9 Mbps | ~480 / ~505 / ~520 Mbps | **584.1 / 561.9 / 599.9 Mbps** |
-| **2.4 GHz Wi-Fi (1× / 4× TCP)** | 100.6 / 87.7 Mbps | **151.7 / 195.2 Mbps** | **151.7 / 195.2 Mbps** |
+| **2.4 GHz Wi-Fi (1× / 4× TCP)** | 100.6 / 87.7 Mbps | Requires local `V5.13` blob | **151.7 / 195.2 Mbps** |
 | **WireGuard VPN (TCP)** | Not available | **260.8 Mbps** | **260.8 Mbps** |
 | **OpenVPN 2.7 DCO (TCP)** | Not available | **208.8 Mbps** | **208.8 Mbps** |
 | **Writable NAND Storage** | Locked | **142.2 MiB UBIFS `/overlay`** | **142.2 MiB UBIFS `/overlay`** |
@@ -100,8 +100,8 @@ All benchmarks were measured on real VMG8825-B50B hardware (Linux 6.18.60, 4-cor
 
 ## Quick Start (Zero-Serial Web GUI Install)
 
-1. Download `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` and `vmg8825_factory_builder.py` from **[Releases](../../releases)** (or build locally with `./build.sh`).
-2. Obtain an official Zyxel `VMG8825-B50B` OEM `.bin` firmware file (see [docs/INSTALLATION.md#how-to-legally-obtain-required-proprietary-files](docs/INSTALLATION.md#how-to-legally-obtain-required-proprietary-files)).
+1. Download `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` and `vmg8825_factory_builder.py` from **[Releases](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/releases)** (or build locally with `./build.sh`).
+2. Obtain an official Zyxel `VMG8825-B50B` OEM `.bin` firmware file (see [docs/INSTALLATION.md](docs/INSTALLATION.md#2-how-to-legally-obtain-required-proprietary-files)).
 3. Assemble your Web-GUI-flashable `.ras.bin` locally (Python 3, zero external dependencies, works on Windows/macOS/Linux):
    ```bash
    # For WindTre Home&Life HUB (stock firmware shows ABLZ):

@@ -11,7 +11,7 @@ Modern OpenWrt snapshots use **`apk`** (Alpine Package Keeper) instead of legacy
 | Package Type | Examples | Source | Works Out of the Box? |
 | :--- | :--- | :--- | :---: |
 | **User-space packages (`arm_cortex-a9`)** | `adguardhome`, `samba4-server`, `htop`, `iperf3`, `tailscale`, `ddns-scripts`, `luci-app-*`, `openssh-sftp-server` | Official upstream OpenWrt servers (`downloads.openwrt.org/snapshots/packages/arm_cortex-a9/*`) | **Yes!** All 6 official feeds (`base`, `luci`, `packages`, `routing`, `telephony`, `video`) verify and install natively. |
-| **Kernel modules (`kmod-*`)** | `kmod-fs-ext4`, `kmod-fs-exfat`, `kmod-usb-net-rndis`, `kmod-nft-tproxy`, `kmod-sched-cake`, `kmod-vxlan` | **This repository's GitHub Pages feed** (`https://4d000.github.io/openwrt-zyxel-vmg8825-b50b/...`) | Requires 2-command one-time setup below. |
+| **Kernel modules (`kmod-*`) & toolchain libs (`libstdcpp6`, `libatomic1`)** | `kmod-fs-ext4`, `kmod-fs-exfat`, `kmod-usb-net-rndis`, `kmod-nft-tproxy`, `kmod-sched-cake`, `libstdcpp6`, `libatomic1` | **This repository's GitHub Pages feed** (`https://4d000.github.io/openwrt-zyxel-vmg8825-b50b/...`) | **Yes (since `v2026.11-r5`)!** Pre-configured out of the box with the persistent signing key. |
 
 ### Why do `kmod-*` packages need a separate feed?
 In Linux and OpenWrt, every kernel module (`kmod-*`) is strictly locked to the exact kernel version and configuration hash (**vermagic**). Because `bcm63xx_arm` is a custom target not yet in upstream `downloads.openwrt.org`, `kmod-*` packages compiled for your exact kernel are published automatically by GitHub Actions to **GitHub Pages** alongside every release.
@@ -20,7 +20,9 @@ In Linux and OpenWrt, every kernel module (`kmod-*`) is strictly locked to the e
 
 ---
 
-## 2. How to Add the GitHub `kmod-*` Package Feed
+## 2. Manual Setup of the GitHub `kmod-*` Feed (Older Builds or Custom Forks)
+
+> **Already pre-configured in `v2026.11-r5` and newer:** Fresh installs of `v2026.11-r5`+ already ship `/etc/apk/keys/vmg8825-kmod.pem` and automatically point `/etc/apk/repositories.d/distfeeds.list` to GitHub Pages, so `apk update` and LuCI **Package Manager** work immediately with zero manual setup. Only follow the steps below if you are on an older build or pointing to a custom fork.
 
 ### Method A — Via SSH (Fastest, 3 Commands)
 Connect to your router (`ssh root@192.168.1.1`) and run:
@@ -112,8 +114,8 @@ vmg8825-upgrade --no-save
 3. Upload the `.bin`, leave *"Keep settings"* checked, and click **Continue**.
 
 ### What happens safely behind the scenes during upgrade?
-1. `platform.sh` rescues your router's **own** `cferam.XXX` from `mtd:bootfs` before erasing anything (if missing, it aborts before touching flash).
-2. It flashes the new kernel (`vmlinux.lz`) into `bootfs`, mounts `bootfs` with **`-o compr=none`** (required by Broadcom `cferom`), and restores your `cferam.(max+1)`.
+1. `platform.sh` rescues your router's **own** `cferam.XXX` from `mtd:bootfs` and injects it atomically as `cferam.(max+1)` directly into the JFFS2 `bootfs` inside `/tmp/sysupgrade-work.img` using `bcm4908img bootfs add` **before erasing anything on NAND** (if anything fails, flash is left untouched).
+2. It flashes the prepared `bootfs` (`1-openwrt`, `vmlinux.lz`, and `cferam.(max+1)`) to `mtd:bootfs`.
 3. `nand_do_upgrade` writes the new UBI SquashFS `rootfs` while preserving UBI wear-leveling counters and your `/etc/config` backup archive.
 4. **Important — Extra Packages & Custom Configs:** Like all OpenWrt `sysupgrade` operations, extra packages installed via `apk` after flashing (e.g., `luci-app-adguardhome`, `luci-app-samba4`, `htop`) are cleared when `/overlay` is refreshed and must be reinstalled after reboot. `vmg8825-upgrade` automatically saves your extra package list to `/etc/config/vmg8825-user-packages.list` before upgrading so you can reinstall them in one command after reboot:
    ```sh

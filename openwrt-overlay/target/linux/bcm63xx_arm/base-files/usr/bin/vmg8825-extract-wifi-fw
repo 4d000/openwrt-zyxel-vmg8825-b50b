@@ -7,12 +7,12 @@
 # the router's untouched Zyxel V5.13 OEM `firmware_backup` NAND partition onto
 # OpenWrt's writable /overlay (/lib/firmware/brcm/).
 #
-# Why optional?
-#   OpenWrt ships with official `linux-firmware` (`brcmfmac-firmware-4366c0-pcie`
-#   and `brcmfmac-firmware-43602a1-pcie`), which work out of the box and are
-#   legally redistributable. Extracting the March 2020 V5.13 blobs from your own
-#   router's backup partition provides stronger 5 GHz TX/RX (+8 dB) and higher
-#   single-stream 5 GHz throughput (~551 Mbps vs ~427 Mbps).
+# Why needed?
+#   Public OpenWrt builds ship with official `linux-firmware` (`brcmfmac-firmware-4366c0-pcie`
+#   and `brcmfmac-firmware-43602a1-pcie`), which are legally redistributable and enable 5 GHz
+#   out of the box, while 2.4 GHz (`BCM43602a3`) requires the `43602a3` blob. Extracting the
+#   March 2020 V5.13 blobs from your own router's backup partition enables 2.4 GHz and provides
+#   stronger 5 GHz TX/RX (+8 dB) and higher throughput (up to ~625 Mbps).
 #
 # Note: Zyxel V5.17+ blobs were compiled with `-noclminc` (no embedded CLM) and
 # will be automatically rejected by this script so Wi-Fi is never broken.

@@ -66,18 +66,7 @@ OpenWrt snapshots on this port use the **`apk`** package manager:
   apk update
   apk add htop iperf3
   ```
-- **Kernel modules (`kmod-*`)** must match the exact custom `bcm63xx_arm` kernel vermagic. To install additional `kmod-*` packages beyond those pre-installed in the firmware image, add this repository's GitHub Pages `kmod-*` feed (published automatically by GitHub Actions on each release):
-  ```bash
-  # Download the release signing public key (replace owner/repo if forked):
-  uclient-fetch -O /etc/apk/keys/vmg8825-kmod.pem \
-    https://4d000.github.io/openwrt-zyxel-vmg8825-b50b/public-key.pem
-
-  # Point the target feed to GitHub Pages:
-  echo "https://4d000.github.io/openwrt-zyxel-vmg8825-b50b/targets/bcm63xx_arm/generic/packages/packages.adb" \
-    > /etc/apk/repositories.d/customfeeds.list
-
-  apk update
-  ```
+- **Kernel modules (`kmod-*`) & toolchain libs (`libstdcpp6`, `libatomic1`):** Pre-configured out of the box since `v2026.11-r5` via this repository's signed GitHub Pages feed (`apk update && apk add kmod-fs-ext4 luci-app-samba4` works immediately). For older builds or custom forks, see **[docs/PACKAGES_AND_UPDATES.md](PACKAGES_AND_UPDATES.md)**.
 
 ---
 

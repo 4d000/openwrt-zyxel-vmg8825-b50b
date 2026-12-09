@@ -199,9 +199,9 @@ jobs:
 
             **100% Legal Distribution:** This release contains **zero proprietary Zyxel/Broadcom blobs** (`cferam` is not included; Wi-Fi uses official `linux-firmware`).
 
-            - **First-time install from stock Zyxel Web GUI:** Download `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` and `vmg8825_factory_builder.py`, then follow [docs/INSTALLATION.md](docs/INSTALLATION.md).
+            - **First-time install from stock Zyxel Web GUI:** Download `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` and `vmg8825_factory_builder.py`, then follow [docs/INSTALLATION.md](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/blob/main/docs/INSTALLATION.md).
             - **Upgrading an existing OpenWrt VMG8825-B50B:** Upload `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` directly in LuCI (*System → Backup / Flash Firmware*) or run `vmg8825-upgrade` via SSH — your device's own `cferam.XXX` is preserved automatically.
-            - **Installing `kmod-*` packages:** Follow [docs/PACKAGES_AND_UPDATES.md](docs/PACKAGES_AND_UPDATES.md) to add the GitHub Pages `apk` feed.
+            - **Packages & `kmod-*` feed:** Pre-configured out of the box (see [docs/PACKAGES_AND_UPDATES.md](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/blob/main/docs/PACKAGES_AND_UPDATES.md)).
 
       - name: Upload GitHub Pages artifact (kmod-* apk feed)
         if: inputs.skip_release != true
