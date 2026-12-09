@@ -76,7 +76,7 @@ OpenWrt snapshots on this port use the **`apk`** package manager:
 Both **WireGuard** (`kmod-wireguard`, `wireguard-tools`, `luci-proto-wireguard`) and **OpenVPN 2.7 with Kernel DCO** (`openvpn-openssl`, `kmod-ovpn-backports`, `luci-proto-openvpn`) are **pre-installed** in the default image!
 - **Measured WireGuard throughput:** **260.8 Mbps** real TCP (encrypts an entire 200+ Mbps home connection without breaking a sweat).
 - **Measured OpenVPN 2.7 DCO throughput:** **208.8 Mbps** real TCP (`CHACHA20-POLY1305` / `AES-256-GCM` offloaded in kernel space).
-- Configure directly via LuCI: **Network → Interfaces → Add new interface → WireGuard VPN** (includes QR code generation via `luci-lib-uqr`).
+- Configure directly via LuCI: **Network → Interfaces → Add new interface → WireGuard VPN** (includes QR code generation via `luci-lib-uqr`) or **OpenVPN** (`luci-proto-openvpn`). *(If you prefer the dedicated **VPN → OpenVPN** menu tab for `.ovpn` file uploads, install `apk add luci-app-openvpn`.)*
 
 ### B. Network-Wide AdGuard Home / Encrypted DNS Appliance
 Unlike typical 16 MiB flash routers, the VMG8825-B50B has **512 MiB RAM** and **142 MiB free NAND `/overlay`** — easily enough to run **AdGuard Home** directly on NAND (or on a USB 3.0 flash drive to minimize NAND wear from query logs):

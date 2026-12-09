@@ -12,7 +12,7 @@ This guide covers **every type of Zyxel VMG8825-B50B user** — whether you only
 | :--- | :--- | :---: |
 | **Standard stock router** (WindTre Home&Life HUB `ABLZ` or Generic Zyxel `ABNY`, Web GUI only, **NO SSH/root**) | **[Path A: Zero-Serial Web GUI Install](#path-a-zero-serial-web-gui-install-recommended)** | No |
 | **Stock router with root / supervisor SSH access already enabled** | **[Path B: Root / Supervisor SSH Prep + Dual-Bank Install](#path-b-users-who-already-have-root--supervisor-ssh-on-stock-oem)** | No |
-| **Bricked / Bootloop / Developer testing `initramfs`** | **[Path C: Serial UART / CFE TFTP Recovery](#path-c-serial-uart--cfe-tftp-install-or-recovery)** | Yes (3.3V) |
+| **Bricked / Bootloop / Developer testing `initramfs`** | **[Path C: Serial UART / Zyxel CFE Recovery](#path-c-serial-uart--zyxel-cfe-install-or-recovery)** | Yes (3.3V) |
 | **Already running OpenWrt on this router** | **[Upgrading OpenWrt](#6-upgrading-openwrt-cferam-preserved-automatically)** | No |
 | **Want to revert to stock Zyxel OEM firmware** | **[Return to Stock Zyxel OEM (2-Click)](#7-returning-to-stock-zyxel-oem-firmware-2-click-zero-serial)** | No |
 
@@ -29,9 +29,9 @@ To keep this project **100% legal**, we never distribute Broadcom's proprietary 
    - Needed to assemble your first-time `.ras.bin` installer (after OpenWrt is on NAND, `sysupgrade` preserves your router's own `cferam.XXX` automatically forever).
    - **If you have root/supervisor SSH on stock OEM (Path B):** You do **NOT** even need to download an OEM `.bin` — our backup script (`scripts/vmg8825_ssh_backup_and_install.sh`) extracts `cferam` directly from your own router!
    - **If you only have Web GUI access (Path A):** Download **any** official Zyxel `VMG8825-B50B` OEM `.bin` firmware (either `ABLZ` or `ABNY`, any version `V5.13` or `V5.17`) and pass it to `--oem` in `vmg8825_factory_builder.py`.
-2. **Optional March 2020 `V5.13` Wi-Fi firmware blobs — NOT required:**
-   - OpenWrt ships with official `linux-firmware` Wi-Fi blobs and works out of the box.
-   - If you want the optional **+8 dB / +124 Mbps 5 GHz boost**, you can legally extract the March 2020 CLM-enabled blobs directly from your router's untouched `firmware_backup` bank (if your unit came with `V5.13`) OR from an official Zyxel `V5.13` OEM `.bin` (see [docs/OPTIMIZATION_AND_USE_CASES.md](OPTIMIZATION_AND_USE_CASES.md)).
+2. **March 2020 `V5.13` Wi-Fi firmware blobs — Required for 2.4 GHz & best 5 GHz:**
+   - **5 GHz (`BCM43664`)** works out of the box via official `linux-firmware` (`~427–515 Mbps`).
+   - **2.4 GHz (`BCM43602a3`)** and the **+8 dB / up to ~600 Mbps 5 GHz boost** require legally extracting the March 2020 CLM-enabled blobs from your router's untouched `firmware_backup` bank (if your unit came with `V5.13`) OR from an official Zyxel `V5.13` OEM `.bin` (see [Step A4](#step-a4--enable-both-wi-fi-radios-required-for-24-ghz--best-5-ghz)).
    - *Important:* Zyxel `V5.17` Wi-Fi blobs were compiled with `-noclminc` (no embedded CLM) and do **not** work with standalone `brcmfmac`. Our extractor scripts detect and skip them automatically.
 
 ### Where to legally find official Zyxel `VMG8825-B50B` OEM firmware `.bin` files:
@@ -134,12 +134,12 @@ python3 vmg8825_factory_builder.py \
   *(Note: Use `scp -O` for legacy SCP protocol since OpenWrt Dropbear does not include `sftp-server` by default; if you prefer SFTP/WinSCP, run `apk add openssh-sftp-server` on the router first.)*
 - After reboot, open **Network → Wireless** in LuCI: both **`radio0` (5 GHz)** and **`radio1` (2.4 GHz)** will appear. Set your country code, choose **WPA2-PSK (CCMP)**, and click **Enable**.
 
-### Step A5 — Back Up Your Factory NAND Partitions & Add the `kmod-*` Feed
+### Step A5 — Back Up Your Factory NAND Partitions
 1. **Run your full NAND backup right away** from your PC (captures `mtd0_cferom.bin` + your untouched stock OEM bank):
    ```bash
    ./scripts/vmg8825_ssh_backup_and_install.sh backup root@192.168.1.1 ./vmg8825_backup --full
    ```
-2. *(Optional)* Add this repository's signed GitHub Pages `kmod-*` feed so you can install any of the 1,200+ kernel modules via `apk` — see [docs/PACKAGES_AND_UPDATES.md](PACKAGES_AND_UPDATES.md).
+2. **Installing Packages & Kernel Modules:** Releases `v2026.11-r5` and newer come with this repository's signed GitHub Pages `kmod-*` + toolchain feed pre-configured out of the box, so `apk update` and LuCI **Package Manager** work immediately — see [docs/PACKAGES_AND_UPDATES.md](PACKAGES_AND_UPDATES.md).
 
 ---
 
