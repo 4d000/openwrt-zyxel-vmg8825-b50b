@@ -93,7 +93,7 @@ Standard Zyxel CFE commands (available on stock locked CFE):
 - `ATGO` — Continue booting from flash (or from TFTP host if host boot is enabled).
 - `ATSR` — Reboot the router.
 
-Advanced commands (unlocked on VMG8825-B50B `CFE 1.0.38-118.8` / Multiboot 1.3 via `ATSE VMG8825_B50B` + `ATEN 1 <key>`):
+Advanced commands (unlocked on VMG8825-B50B `CFE 1.0.38-118.8` / Multiboot 1.3 via `ATSE VMG8825_B50B` + `ATEN 1 <key>` — see [docs/INSTALLATION.md](INSTALLATION.md#option-c2--boot-initramfsbin-in-ram-only-does-not-flash-nand) for the offline key helper):
 - `ATBT 1` — Enable block0 write access (required before `ATIP` can save bootline changes; otherwise `ATIP` fails with `Block0 is forbidden to write!`).
 - `ATIP` — Configure Board/Host IP, switch `Run from flash/host/tftp` (`f` ↔ `h`), set `Default host run file name` to `vmlinux.elf` (built with `vmg8825_factory_builder.py --make-tftp-elf <initramfs.bin> -o vmlinux.elf` at `0x04000000`), or flip `Boot image` (`0`=latest, `1`=previous bank) to boot the untouched backup bank.
 - `ATBP` / `ATWZ` — Inspect/modify board parameters and NVRAM manufacturer data (MAC, Country Code, `EngDbgFlag`, FeatureBit).
@@ -125,7 +125,7 @@ dmesg | grep -i sfp
 
 ## 6. Note on Stock Zyxel Supervisor Access
 
-This repository intentionally does **not** include supervisor password generators, keygens, config decryptors, or credential-bypass tools for stock ISP firmware, to remain 100% compliant with legal and security standards.
+This repository intentionally does **not** include stock ISP supervisor/admin password generators, config decryptors, or TR-069/Web GUI credential-bypass tools, to remain 100% compliant with legal and security standards. *(The physical 3.3V UART `ATSE`/`ATEN` unlock documented in Option C2 only applies to CFE serial bootloader recovery when you physically open the router.)*
 
 You do **not** need stock supervisor access to install OpenWrt:
 - **Path A ([docs/INSTALLATION.md](INSTALLATION.md#path-a-zero-serial-web-gui-install-recommended))** flashes OpenWrt directly through the standard user Web GUI without any supervisor or SSH access.
