@@ -197,10 +197,7 @@ Stock Zyxel CFE uses Zyxel's `AT*` command set (`ATMB, ATSH, ATGO, ATSE, ATEN, A
    ```text
    CFE> ATUR 192.168.1.100:openwrt-vmg8825-b50b-factory.ras.bin
    ```
-3. Wait for the NAND write to complete, then reboot with:
-   ```text
-   CFE> ATSR
-   ```
+3. Wait for the TFTP download and NAND write to complete (`Succeed to flash the rootFS. OK`). CFE will automatically reset the board (`Resetting board in 0 seconds...`) and boot OpenWrt. *(If it stays at `CFE>`, run `ATSR`.)*
 > **Note:** `ATUR` validates the Zyxel `vZyToken` header and will reject a raw `initramfs.bin` or `squashfs.bin` with `Illegal Zyxel image header of whole flash image!`. Always pass a `.ras.bin` (built with `vmg8825_factory_builder.py`) or an official Zyxel OEM `.bin` to `ATUR`.
 
 ### Option C2 — Boot Raw `initramfs.bin` in RAM / Full Recovery (Requires CFE Engineer Debug Mode)
@@ -224,7 +221,7 @@ Stock Zyxel CFE locks out host TFTP RAM boot and advanced debug commands by defa
    CFE> ATEN 1 <key>
    OK
    ```
-   *(Note the space between `1` and `<key>`. Once unlocked, CFE unlocks `ATBT`, `ATIP`, `ATBP`, `ATWZ`, `ATLD`, `ATRF`, `ATER`, `ATWF`, etc.)*
+   *(Note the space between `1` and `<key>`. `ATSE` generates a new seed on every boot, so `ATEN` only stays unlocked until the next reboot. Once unlocked, CFE enables `ATBT`, `ATIP`, `ATBP`, `ATWZ`, `ATLD`, `ATRF`, `ATER`, `ATWF`, etc.)*
 
 3. **Enable Block0 Write (`ATBT 1`), Configure TFTP Host Boot (`ATIP`), and Boot (`ATGO`):**
    `ATIP` will fail with `Block0 is forbidden to write!` unless you enable block0 writes first with `ATBT 1`:
