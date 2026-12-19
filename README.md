@@ -111,13 +111,20 @@ All benchmarks were measured on real VMG8825-B50B hardware (Linux 6.18.60, 4-cor
      --brand wind3 \
      -o openwrt-vmg8825-factory.ras.bin
 
-   # For Generic Unbranded Zyxel VMG8825-B50B (stock firmware shows ABNY):
+   # For Generic Unbranded Zyxel VMG8825-B50B (genuine ABNY hardware):
    python3 scripts/vmg8825_factory_builder.py \
      --oem /path/to/official_zyxel_vmg8825.bin \
      --openwrt openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin \
      --brand generic \
      -o openwrt-vmg8825-factory.ras.bin
+
+   # For forum debrand mods (Takuya, nontiseguo, desigabri — omits --brand to copy mod header):
+   python3 scripts/vmg8825_factory_builder.py \
+     --oem /path/to/your_current_mod.bin \
+     --openwrt openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin \
+     -o openwrt-vmg8825-factory.ras.bin
    ```
+   *(Running `V5.17` stock or modded firmware? Use OpenWrt **`v2026.11-r6` or newer** so both CPU cores boot properly — see [docs/INSTALLATION.md](docs/INSTALLATION.md#step-a1--identify-your-running-firmware-variant-ablz-abny-or-forum-mod) for all firmware versions and edge cases.)*
 4. Upload `openwrt-vmg8825-factory.ras.bin` in your Zyxel Web GUI (**Maintenance → Firmware Upgrade**).
 5. Wait ~2–3 minutes until the router reboots into OpenWrt at **`https://192.168.1.1`** (user `root`, blank password initially — set a strong password immediately!).
 6. **Enable Both Wi-Fi Radios (2.4 GHz + Full-Speed 5 GHz):** 5 GHz works out of the box via `linux-firmware`, while 2.4 GHz (`BCM43602a3`) + the `+8 dB / ~600 Mbps` 5 GHz boost use the March 2020 blobs already sitting in your router's untouched backup bank (or your `V5.13` OEM `.bin`). Run once via SSH:

@@ -16,7 +16,11 @@ This guide covers **every type of Zyxel VMG8825-B50B user** — whether you only
 | **Already running OpenWrt on this router** | **[Upgrading OpenWrt](#6-upgrading-openwrt-cferam-preserved-automatically)** | No |
 | **Want to revert to stock Zyxel OEM firmware** | **[Return to Stock Zyxel OEM (2-Click)](#7-returning-to-stock-zyxel-oem-firmware-2-click-zero-serial)** | No |
 
+> **Hardware Check — VMG8825-B50B Only:** This port targets the Broadcom **BCM63138** (dual-core ARM Cortex-A9) **`VMG8825-B50B`**. **Do NOT flash** onto the Zyxel **`VMG8825-T50K` / `VMG8825-T50`** (MediaTek/EcoNet `EN7516` MIPS — completely incompatible hardware, e.g. Tiscali Italy) or unverified models without inspecting the hardware first. Sibling **`VMG8825-B50A`** units also use BCM63138, though only `B50B` (`4543` / `454A`) has been hardware-tested here.
+
 > **Dual-Bank Safety Net:** The VMG8825-B50B has **two 188 MiB firmware banks** (`firmware` and `firmware_backup`). When you install OpenWrt from stock Zyxel firmware, Zyxel flashes OpenWrt into the **inactive** bank and leaves your original stock Zyxel firmware completely intact in the other bank!
+
+> **Using `V5.17` Stock or Modded Firmware?** Always install OpenWrt release **`v2026.11-r6` or newer**. Earlier builds (`<= v2026.11-r5`) fail to reset `CPU1` when `V5.17`'s `cferam` leaves it powered on, resulting in single-core boot (`CPU0` only). `v2026.11-r6+` resets `CPU1` cleanly on both `V5.13` and `V5.17` bootloaders.
 
 ---
 
@@ -32,12 +36,14 @@ To keep this project **100% legal**, we never distribute Broadcom's proprietary 
 2. **March 2020 `V5.13` Wi-Fi firmware blobs — Required for 2.4 GHz & best 5 GHz:**
    - **5 GHz (`BCM43664`)** works out of the box via official `linux-firmware` (`~427–515 Mbps`).
    - **2.4 GHz (`BCM43602a3`)** and the **+8 dB / up to ~600 Mbps 5 GHz boost** require legally extracting the March 2020 CLM-enabled blobs from your router's untouched `firmware_backup` bank (if your unit came with `V5.13`) OR from an official Zyxel `V5.13` OEM `.bin` (see [Step A4](#step-a4--enable-both-wi-fi-radios-required-for-24-ghz--best-5-ghz)).
-   - *Important:* Zyxel `V5.17` Wi-Fi blobs were compiled with `-noclminc` (no embedded CLM) and do **not** work with standalone `brcmfmac`. Our extractor scripts detect and skip them automatically.
+   - *Important:* Zyxel `V5.17` Wi-Fi blobs (`10.10.131.*` / `7.97.*`, often `-noclminc`) lack embedded CLM data and do **not** work with standalone `brcmfmac` (even if your `cferam` came from `V5.17`). Our extractor scripts detect and skip `V5.17` blobs automatically — you can safely mix `cferam` from `V5.17` with Wi-Fi blobs extracted on PC from any `V5.13` OEM `.bin`.
 
 ### Where to legally find official Zyxel `VMG8825-B50B` OEM firmware `.bin` files:
-1. **Official Zyxel Support / Download Library:** Search for `VMG8825-B50B` on [zyxel.com/support](https://www.zyxel.com) (generic unbranded `ABNY` releases such as `V5.13(ABNY.2)C0` or `V5.17(ABNY.7)C0`).
-2. **Your ISP Support Portal:** WindTre Italy distributes `ABLZ` releases for the Home&Life HUB (`VMG8825-B50B`).
-3. **Public Hardware Communities Archiving Official Zyxel Releases:** The Italian **HWUpgrade** official thread for Zyxel VMG8825-B50B / WindTre Home&Life HUB (`forum.hwupgrade.it`, thread `t=2871045`) maintains verified links and checksums to official Zyxel `ABNY` and WindTre `ABLZ` `.bin` releases.
+1. **Official Zyxel Support / Download Library:** Search for `VMG8825-B50B` on [zyxel.com/support](https://www.zyxel.com) (generic unbranded `ABNY` releases such as `V5.13(ABNY.2)C0`–`V5.13(ABNY.4)C0` or `V5.17(ABNY.5)C0`–`V5.17(ABNY.7)C0`).
+2. **Your ISP Support Portal:** WindTre Italy distributes `ABLZ` releases (such as `V5.13(ABLZ.1)b8`, `V5.13(ABLZ.1)b10`, `V5.17(ABLZ.x)`) for the Home&Life HUB (`VMG8825-B50B`); wholesale FTTH ISPs such as B4RN (UK) also deploy unbranded `B50B` units.
+3. **Public Hardware Communities Archiving Official & Debranded Zyxel Releases:**
+   - **HWUpgrade Forum (`[Thread ufficiale] Zyxel VMG8825-B50B - Firmware modding`, `forum.hwupgrade.it`, `t=2871045`)**: archives official WindTre `ABLZ` / Zyxel `ABNY` `.bin` releases, checksums, and community debranding builds (`nontiseguo`, `Takuya`, `desigabri`, `andreacos92`).
+   - **GitHub community documentation repos:** `a13ssandr0/vgm8825` and `avwarez/vmg8825_b50b` document WindTre debranding, `zycli` commands, and OEM SDK header layouts.
 4. **Always verify any downloaded `.bin` before using it:**
    ```bash
    python3 scripts/vmg8825_factory_builder.py --inspect /path/to/V513ABNY2C0.bin
@@ -72,19 +78,36 @@ Your router's NAND contains unique per-device factory data in **`mtd0` (`cferom`
 
 This works on completely stock routers with **no SSH, no supervisor password, and no serial cable**.
 
-### Step A1 — Identify Your Router's Brand (`ABLZ` vs `ABNY`)
-Log into your stock Zyxel Web GUI (usually `http://192.168.1.1`) and look at the **Firmware Version** on the home/status page:
-- Contains **`ABLZ`** (e.g. `V5.13(ABLZ.1)b8`, `V5.17(ABLZ.x)`) → **WindTre Home&Life HUB** → use **`--brand wind3`** (`Model ID = 4543`)
-- Contains **`ABNY`** (e.g. `V5.13(ABNY.2)C0`, `V5.17(ABNY.7)C0`) → **Generic Unbranded Zyxel** → use **`--brand generic`** (`Model ID = 454A`)
+### Step A1 — Identify Your Running Firmware Variant (`ABLZ`, `ABNY`, or Forum Mod)
+Log into your stock Zyxel Web GUI (usually `http://192.168.1.1`) and check the **Firmware Version** shown on the home/status page:
 
-> **Important:** The running stock Zyxel Web GUI verifies that the uploaded image's Firmware ID (`ABLZ` vs `ABNY`) and hardware Model ID (`4543` vs `454A`) match the router. Picking the wrong `--brand` will safely reject the upload with *"Invalid image"* / *"Il file selezionato è un'immagine non valida"* (it will **not** brick the router).
+| Currently Running Firmware | Typical Versions Seen | Expected `Model ID` / `FwID` | Builder Flag to Use (`vmg8825_factory_builder.py`) |
+| :--- | :--- | :--- | :--- |
+| **WindTre Home&Life HUB (Stock ISP)** | `V5.13(ABLZ.1)b8`, `V5.13(ABLZ.1)b10`, `V5.17(ABLZ.x)` | `4543` / `ABLZ` | **`--brand wind3`** *(or `--brand auto` with an `ABLZ` `.bin`)* |
+| **Generic Unbranded Retail / ISP (`B4RN`, EU)** | `V5.13(ABNY.2)C0`–`ABNY.4`, `V5.17(ABNY.5)C0`–`ABNY.7` | `454A` / `ABNY` | **`--brand generic`** *(or `--brand auto` with a stock `ABNY` `.bin`)* |
+| **Forum Debrand / Cross-Brand Mods on WindTre Hardware**<br>*(`Takuya`, `nontiseguo`, `desigabri`)* | e.g. `5.13(ABNY.0)C0` / `5.13(ABLZ.4)C0` / `5.17(ABNY.7)C0` mod | Often **mixed!** e.g. `4543` + `ABNY` *(hardware stayed `4543`, header spoofed for GUI)* | **`--brand auto`** *(omit `--brand`)* passing **that exact mod `.bin`** to `--oem`! |
+| **Other Regional / Custom ISP Build** | Custom operator string | Check with `--inspect` | **`--brand auto`** with your ISP `.bin`, or `--fw-version "..." --model-id XXXX` |
+
+> **Why Forum Mods (`Takuya`, `nontiseguo`, `desigabri`) Need `--brand auto`:**
+> On a WindTre unit debranded via community mods like *Takuya `5.17(ABNY.7)`* or *nontiseguo*, the Web GUI displays `ABNY` while the hardware's factory MRD Model ID in `mtd0` is still WindTre's **`4543`** (so the mod's own header sets `fw_version = ABNY` + `model_id = 4543`).
+> - Passing `--brand wind3` (`ABLZ` + `4543`) fails the firmware ID check (`ABLZ != ABNY`).
+> - Passing `--brand generic` (`ABNY` + `454A`) fails the hardware model check (`454A != 4543`).
+> - Passing **`--oem <that_mod.bin>` with `--brand auto` (or omitting `--brand`)** copies its exact `fw_version` and `model_id` automatically and uploads cleanly without warnings! *(Note: if the router rejects Web GUI upload with `Invalid image` / `Caricamento immagine non riuscito`, it safely aborts and never bricks the router. Also note that if you flashed a community mod without factory resetting first, your Web GUI / Telnet / SSH credentials remain your previous WindTre credentials stored in `data`, not `admin`/`1234`.)*
 
 ### Step A2 — Download OpenWrt & Assemble Your `.ras.bin`
-Download `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` and `vmg8825_factory_builder.py` from **[Releases](../../releases)** (verify `sha256sums`!).
+Download `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` and `vmg8825_factory_builder.py` from **[Releases](../../releases)** (always use **`v2026.11-r6` or newer**, and verify `sha256sums`!).
 
 Run the pure-Python builder on Windows, macOS, or Linux (Python 3.8+, zero extra packages needed):
 
-**For WindTre Home&Life HUB (`ABLZ`):**
+**Option 1 — Auto-Match From Your Current Firmware `.bin` (Safest for `Takuya` / `nontiseguo` / `desigabri` Mods & Matching OEM `.bin`):**
+```bash
+python3 vmg8825_factory_builder.py \
+  --oem /path/to/your_current_fw.bin \
+  --openwrt openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin \
+  -o openwrt-vmg8825-b50b-factory.ras.bin
+```
+
+**Option 2 — Force WindTre Home&Life HUB Header (`ABLZ` / `4543`) From Any Official `.bin`:**
 ```bash
 python3 vmg8825_factory_builder.py \
   --oem /path/to/official_zyxel_vmg8825.bin \
@@ -93,7 +116,7 @@ python3 vmg8825_factory_builder.py \
   -o openwrt-vmg8825-b50b-wind3.ras.bin
 ```
 
-**For Generic Unbranded Zyxel (`ABNY`):**
+**Option 3 — Force Generic Unbranded Zyxel Header (`ABNY` / `454A`) From Any Official `.bin`:**
 ```bash
 python3 vmg8825_factory_builder.py \
   --oem /path/to/official_zyxel_vmg8825.bin \
@@ -102,7 +125,7 @@ python3 vmg8825_factory_builder.py \
   -o openwrt-vmg8825-b50b-generic.ras.bin
 ```
 
-*(You can use ANY official VMG8825-B50B OEM `.bin` as `--oem` — even an `ABNY` file to build a `--brand wind3` image, because the builder extracts `cferam` and stamps the exact `--brand` header. **Running a custom/cross-branded mod** such as `V5.17(ABNY.7)` compiled with WindTre `Model ID = 4543`? Omit `--brand` or pass `--brand auto` with that mod `.bin` as `--oem` so the builder copies its exact `fw_version` and `model_id` automatically!)*
+*(Tip: You can even extract `cferam` from any official `V5.13` or `V5.17` `.bin` and override both header fields manually with `--fw-version "V5.17(ABNY.9)C0" --model-id 4543` if you don't have the exact mod `.bin` file on disk.)*
 
 ### Step A3 — Flash via Zyxel Web GUI
 1. Connect your PC directly to **LAN1–LAN4** via Ethernet cable (avoid flashing over Wi-Fi).
@@ -166,10 +189,10 @@ python3 scripts/vmg8825_factory_builder.py \
   --brand wind3 \
   -o openwrt-vmg8825-b50b-factory.ras.bin
 ```
-*(Use `--brand generic` for unbranded `ABNY` units.)*
+*(Use `--brand generic` for genuine unbranded `ABNY` units, `--fw-version "V5.17(ABNY.9)C0" --model-id 4543` for cross-branded `ABNY`-on-WindTre mods if you don't run Step B3, or run Step B3 first so any header is accepted!)*
 
-### Step B3 — (Optional) Relax Cross-Brand Web GUI Checks
-If your ISP uses a custom Firmware ID or Model ID other than `ABLZ`/`4543` or `ABNY`/`454A`:
+### Step B3 — (Recommended on Modded / Custom ISP Units) Relax Cross-Brand Web GUI Checks
+If your router runs a forum mod (`Takuya`, `nontiseguo`, `desigabri`) or a non-standard ISP Firmware/Model ID and has SSH/Telnet enabled (`root`, `supervisor`, or `admin`):
 ```bash
 ./scripts/vmg8825_ssh_backup_and_install.sh unlock-gui root@192.168.1.1
 ```
@@ -323,8 +346,8 @@ You can revert to **any** official Zyxel `VMG8825-B50B` OEM firmware (`ABLZ` or 
 
 **What `platform.sh` automatically does under the hood for a clean stock boot:**
 - Validates the 1024-byte Zyxel `vZyToken` trailer (`BCM63138` / `VMG8825-B50B`) and JFFS2 magic (`0x1985`).
-- Detaches UBI, writes the raw unified JFFS2 OEM image to `mtd:firmware`, and bumps `cferam.XXX` strictly higher than both banks so CFE boots the stock firmware.
-- Clears stale `zcfg_config.json*` from `mtd:data` so cross-branch rollbacks (e.g. WindTre `ABLZ` → Generic `ABNY`) regenerate a clean stock configuration instead of hanging `zcmd`.
+- Detaches UBI, writes the raw unified JFFS2 OEM image to `mtd:firmware`, and atomically renames/bumps `cferam.XXX` higher than both banks before flashing (using `bcm4908img jffs2mv`, fixed in `v2026.11-r6` so flashing e.g. `V5.13(ABLZ.1)b10` or `V5.17` over an older `b8` backup bank won't fall back to the older bank).
+- Clears stale `zcfg_config.json*` from `mtd:data` so cross-branch rollbacks (e.g. WindTre `ABLZ` → Generic `ABNY` or modded builds) regenerate a clean stock configuration instead of hanging `zcmd`.
 
 ---
 
@@ -332,7 +355,9 @@ You can revert to **any** official Zyxel `VMG8825-B50B` OEM firmware (`ABLZ` or 
 
 | Symptom | Cause & Fix |
 | :--- | :--- |
-| Zyxel Web GUI says **"Invalid image"** / **"Il file selezionato è un'immagine non valida"** | Mismatched `--brand`! Check whether stock firmware shows `ABLZ` (`--brand wind3`, Model ID `4543`) or `ABNY` (`--brand generic`, Model ID `454A`), rebuild with `vmg8825_factory_builder.py`, and re-upload. |
+| Zyxel Web GUI says **"Invalid image"** / **"Caricamento immagine non riuscito"** / **"Il file selezionato è un'immagine non valida"** | Mismatched `fw_version` or `model_id`. Check [Step A1](#step-a1--identify-your-running-firmware-variant-ablz-abny-or-forum-mod): stock WindTre needs `--brand wind3` (`ABLZ` / `4543`), stock unbranded needs `--brand generic` (`ABNY` / `454A`), and community mods (`Takuya`, `nontiseguo`, `desigabri`) on WindTre hardware usually need **`--brand auto` (omit `--brand`)** with that exact mod `.bin` (or `--fw-version "V5.17(ABNY.9)C0" --model-id 4543`), or `zycli fwidcheck off && zycli modelcheck off`. |
+| Only **1 CPU core** shows in `/proc/cpuinfo` after installing from Zyxel `V5.17` | You flashed an OpenWrt build older than `v2026.11-r6`, before the PMB `CPU1` reset fix (`PMB: CPU1 is already powered on`). Upgrade to **`v2026.11-r6` or newer** (`vmg8825-upgrade` or LuCI `sysupgrade`). |
+| `vmg8825-extract-wifi-fw` skips blobs (`V5.17` `-noclminc` / `10.10.131.*`) | Normal if your router's untouched backup bank holds `V5.17` (`ABNY`, `ABLZ`, `Takuya`). Extract the March 2020 blobs on your PC from any official `V5.13` `.bin` (`--extract-wifi-fw`) and `scp -O` them to `/lib/firmware/brcm/` — see [Step A4](#step-a4--enable-both-wi-fi-radios-required-for-24-ghz--best-5-ghz). |
 | Browser warns about certificate on `https://192.168.1.1` after flashing OpenWrt | Normal! OpenWrt generates a unique self-signed HTTPS certificate per router on first boot. Click *Advanced → Proceed*. |
 | Wi-Fi SSIDs don't appear after first OpenWrt boot | Normal! OpenWrt disables Wi-Fi by default for security. Log into LuCI → **Network → Wireless**, set your country code, configure WPA2-PSK (CCMP), and click **Enable**. |
 | `sysupgrade` from `initramfs` refuses public `squashfs.bin` | Public `squashfs.bin` intentionally omits proprietary `cferam.000`. On first-time flash from `initramfs`, pass a `.ras.bin` built with `vmg8825_factory_builder.py`. |
