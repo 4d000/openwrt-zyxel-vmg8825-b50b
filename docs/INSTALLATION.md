@@ -102,7 +102,7 @@ python3 vmg8825_factory_builder.py \
   -o openwrt-vmg8825-b50b-generic.ras.bin
 ```
 
-*(You can use ANY official VMG8825-B50B OEM `.bin` as `--oem` — even an `ABNY` file to build a `--brand wind3` image, because the builder extracts `cferam` and stamps the exact `--brand` header!)*
+*(You can use ANY official VMG8825-B50B OEM `.bin` as `--oem` — even an `ABNY` file to build a `--brand wind3` image, because the builder extracts `cferam` and stamps the exact `--brand` header. **Running a custom/cross-branded mod** such as `V5.17(ABNY.7)` compiled with WindTre `Model ID = 4543`? Omit `--brand` or pass `--brand auto` with that mod `.bin` as `--oem` so the builder copies its exact `fw_version` and `model_id` automatically!)*
 
 ### Step A3 — Flash via Zyxel Web GUI
 1. Connect your PC directly to **LAN1–LAN4** via Ethernet cable (avoid flashing over Wi-Fi).

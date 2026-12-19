@@ -1,0 +1,33 @@
+--- a/arch/arm/mach-bcm/bcm63xx_pmb.c	2026-12-19 13:39:57.844044268 +0100
++++ b/arch/arm/mach-bcm/bcm63xx_pmb.c	2026-12-19 13:39:57.866575369 +0100
+@@ -6,6 +6,7 @@
+  * Author: Florian Fainelli <f.fainelli@gmail.com>
+  */
+ #include <linux/kernel.h>
++#include <linux/delay.h>
+ #include <linux/io.h>
+ #include <linux/spinlock.h>
+ #include <linux/reset/bcm63xx_pmb.h>
+@@ -147,8 +148,20 @@
+ 		goto out;
+ 
+ 	if (ctrl & CPU_RESET_N(cpu)) {
+-		pr_info("PMB: CPU%d is already powered on\n", cpu);
+-		ret = 0;
++		/*
++		 * Newer CFE versions (e.g. Zyxel V5.17 / SDK 5.02L07) leave
++		 * CPU1 powered on in a bootloader WFI holding loop instead of
++		 * held in reset. Pulse CPU_RESET_N so CPU1 resets cleanly to
++		 * BOOTLUT_RESET_VECT (secondary_startup).
++		 */
++		pr_info("PMB: CPU%d is already powered on, pulsing reset\n", cpu);
++		ctrl &= ~CPU_RESET_N(cpu);
++		ret = bpcm_wr(base, addr, ARM_CONTROL, ctrl);
++		if (ret)
++			goto out;
++		udelay(10);
++		ctrl |= CPU_RESET_N(cpu);
++		ret = bpcm_wr(base, addr, ARM_CONTROL, ctrl);
+ 		goto out;
+ 	}
+ 
