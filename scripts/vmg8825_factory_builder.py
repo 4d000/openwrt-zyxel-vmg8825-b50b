@@ -490,9 +490,11 @@ def cmd_extract_wifi_fw(oem_path: str, out_dir: str):
         if not blob:
             print(f"  [WARN] {src_path} not present in OEM image")
             continue
-        if b"noclminc" in blob:
+        ver_match = re.search(rb"(?:10\.10\.\d+\.\d+|7\.\d+\.\d+)", blob)
+        ver_str = ver_match.group(0).decode("ascii") if ver_match else "unknown"
+        if b"noclminc" in blob or ver_str.startswith(("10.10.131.", "7.97.")):
             print(
-                f"  [SKIP] {dst_name}: built with -noclminc (Zyxel V5.17+ blob without embedded CLM).\n"
+                f"  [SKIP] {dst_name} (fw={ver_str}): Zyxel V5.17+ blob without embedded CLM.\n"
                 "         Standalone brcmfmac requires an embedded-CLM blob (from Zyxel V5.13) or\n"
                 "         the default linux-firmware package already included in OpenWrt."
             )
@@ -500,8 +502,6 @@ def cmd_extract_wifi_fw(oem_path: str, out_dir: str):
         dst_path = os.path.join(out_dir, dst_name)
         with open(dst_path, "wb") as f:
             f.write(blob)
-        ver_match = re.search(rb"(?:10\.10\.\d+\.\d+|7\.\d+\.\d+)", blob)
-        ver_str = ver_match.group(0).decode("ascii") if ver_match else "unknown"
         print(f"  [OK]   Wrote {dst_path} ({len(blob)} bytes, fw={ver_str}, embedded CLM OK)")
         extracted += 1
 
