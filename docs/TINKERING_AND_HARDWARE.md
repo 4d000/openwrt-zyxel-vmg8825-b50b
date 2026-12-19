@@ -104,9 +104,10 @@ Advanced commands (unlocked on VMG8825-B50B `CFE 1.0.38-118.8` / Multiboot 1.3 v
 ## 5. Verifying Hardware Offload & Performance Live
 
 ```sh
-# 1. Confirm 4-Core Broadcom Runner HW NAT is offloading active WAN<->LAN flows:
+# 1. Confirm 4-Core Broadcom Runner HW NAT is offloading active flows:
 grep -c HW_OFFLOAD /proc/net/nf_conntrack
 grep HW_OFFLOAD /proc/net/nf_conntrack | head -n 5
+cat /sys/kernel/debug/bcm63138_rdp/hwnat
 
 # 2. Check per-CPU IRQ distribution (eth0 on CPU1, PCIe radios balanced):
 cat /proc/interrupts | grep -E "eth0|brcm|pcie|xhci"

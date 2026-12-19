@@ -527,7 +527,7 @@ static int bcm63138_emit_l4_ports_and_csum(struct bcm63138_gpe_ctx *ctx,
 	l4_icsum = gpe_csum16_add(l4_icsum, gpe_csum16_delta16(orig_sp, new_sp));
 	l4_icsum = gpe_csum16_add(l4_icsum, gpe_csum16_delta16(orig_dp, new_dp));
 
-	if (l4_icsum != 0) {
+	if (l4_icsum != 0 && l4_icsum != 0xffffU) {
 		if (spec->ip_proto == IPPROTO_TCP) {
 			err = gpe_cmd_apply_icsum_16(ctx,
 						     l4_off + offsetof(struct tcphdr, check),
@@ -617,34 +617,54 @@ static int bcm63138_emit_ipv6(struct bcm63138_gpe_ctx *ctx,
 	if (err)
 		return err;
 
-	if (sa_changed) {
-		u32 words[4];
+	if (sa_changed && da_changed) {
+		u32 words[8];
 
-		for (i = 0; i < 4; i++)
+		for (i = 0; i < 4; i++) {
 			words[i] = be32_to_cpu(spec->v6.new_saddr.s6_addr32[i]);
+			words[4 + i] = be32_to_cpu(spec->v6.new_daddr.s6_addr32[i]);
+		}
 		err = gpe_cmd_replace_32(ctx,
 					 l3_off + offsetof(struct ipv6hdr, saddr),
-					 4, words, NULL);
+					 8, words, NULL);
 		if (err)
 			return err;
 		addr_icsum = gpe_csum16_add(addr_icsum,
 					    gpe_csum16_delta_ipv6(&spec->v6.orig_saddr,
 								  &spec->v6.new_saddr));
-	}
-
-	if (da_changed) {
-		u32 words[4];
-
-		for (i = 0; i < 4; i++)
-			words[i] = be32_to_cpu(spec->v6.new_daddr.s6_addr32[i]);
-		err = gpe_cmd_replace_32(ctx,
-					 l3_off + offsetof(struct ipv6hdr, daddr),
-					 4, words, NULL);
-		if (err)
-			return err;
 		addr_icsum = gpe_csum16_add(addr_icsum,
 					    gpe_csum16_delta_ipv6(&spec->v6.orig_daddr,
 								  &spec->v6.new_daddr));
+	} else {
+		if (sa_changed) {
+			u32 words[4];
+
+			for (i = 0; i < 4; i++)
+				words[i] = be32_to_cpu(spec->v6.new_saddr.s6_addr32[i]);
+			err = gpe_cmd_replace_32(ctx,
+						 l3_off + offsetof(struct ipv6hdr, saddr),
+						 4, words, NULL);
+			if (err)
+				return err;
+			addr_icsum = gpe_csum16_add(addr_icsum,
+						    gpe_csum16_delta_ipv6(&spec->v6.orig_saddr,
+									  &spec->v6.new_saddr));
+		}
+
+		if (da_changed) {
+			u32 words[4];
+
+			for (i = 0; i < 4; i++)
+				words[i] = be32_to_cpu(spec->v6.new_daddr.s6_addr32[i]);
+			err = gpe_cmd_replace_32(ctx,
+						 l3_off + offsetof(struct ipv6hdr, daddr),
+						 4, words, NULL);
+			if (err)
+				return err;
+			addr_icsum = gpe_csum16_add(addr_icsum,
+						    gpe_csum16_delta_ipv6(&spec->v6.orig_daddr,
+									  &spec->v6.new_daddr));
+		}
 	}
 
 	return bcm63138_emit_l4_ports_and_csum(ctx, spec,

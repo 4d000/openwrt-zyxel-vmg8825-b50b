@@ -36,6 +36,9 @@ if [ -r /proc/net/nf_conntrack ]; then
 	hw_flows=$(grep -c 'HW_OFFLOAD' /proc/net/nf_conntrack 2>/dev/null) || true
 	echo "Active conntrack flows: ${total_flows} (HW_OFFLOAD: ${hw_flows:-0})"
 fi
+if [ -r /sys/kernel/debug/bcm63138_rdp/hwnat ]; then
+	grep -E '^(conduit|active_flows|rejected_)' /sys/kernel/debug/bcm63138_rdp/hwnat || true
+fi
 
 echo ""
 echo "--- Ethernet DSA Switch Link States ---"

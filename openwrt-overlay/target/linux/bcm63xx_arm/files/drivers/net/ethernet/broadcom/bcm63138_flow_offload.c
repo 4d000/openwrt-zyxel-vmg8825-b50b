@@ -10,9 +10,11 @@
  * (FLOW_OFFLOAD_XMIT_DIRECT) remains active for hybrid traffic.
  */
 
+#include <linux/bitops.h>
 #include <linux/debugfs.h>
 #include <linux/etherdevice.h>
 #include <linux/if_arp.h>
+#include <linux/if_bridge.h>
 #include <linux/if_ether.h>
 #include <linux/if_pppox.h>
 #include <linux/if_vlan.h>
@@ -29,6 +31,7 @@
 #include <linux/rtnetlink.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
+#include <linux/spinlock.h>
 #include <net/dsa.h>
 #include <net/flow_offload.h>
 #include <net/netfilter/nf_flow_table.h>
@@ -85,6 +88,8 @@ struct bcm63138_hw_flow {
 		struct {
 			struct in6_addr orig_saddr;
 			struct in6_addr orig_daddr;
+			struct in6_addr new_saddr;
+			struct in6_addr new_daddr;
 		} v6;
 	};
 };
@@ -94,6 +99,7 @@ struct bcm63138_flow_offload {
 	struct rhashtable flow_ht;
 	struct list_head flow_list;
 	struct list_head block_cb_list;
+	spinlock_t block_cb_lock;
 	struct mutex lock;
 
 	struct notifier_block netdev_nb;
@@ -272,13 +278,38 @@ static void bcm63138_mangle_masked32(void *hdr_base, u32 max_len,
 	memcpy((u8 *)hdr_base + act->mangle.offset, &cur, sizeof(u32));
 }
 
-static bool bcm63138_tuple_has_rx_pppoe(unsigned long cookie)
+static const struct flow_offload_tuple *
+bcm63138_cls_tuple(unsigned long cookie, const struct bcm63138_flow_spec *spec)
 {
 	const struct flow_offload_tuple *t =
 		(const struct flow_offload_tuple *)cookie;
+
+	if (!t || !IS_ALIGNED(cookie, __alignof__(*t)))
+		return NULL;
+	if (t->encap_num > NF_FLOW_TABLE_ENCAP_MAX)
+		return NULL;
+	if (t->l3proto != (spec->is_ipv6 ? AF_INET6 : AF_INET) ||
+	    t->l4proto != spec->ip_proto ||
+	    t->src_port != spec->orig_sport ||
+	    t->dst_port != spec->orig_dport)
+		return NULL;
+	if (spec->is_ipv6) {
+		if (memcmp(&t->src_v6, &spec->v6.orig_saddr, 16) ||
+		    memcmp(&t->dst_v6, &spec->v6.orig_daddr, 16))
+			return NULL;
+	} else {
+		if (t->src_v4.s_addr != spec->v4.orig_saddr ||
+		    t->dst_v4.s_addr != spec->v4.orig_daddr)
+			return NULL;
+	}
+	return t;
+}
+
+static bool bcm63138_tuple_has_rx_pppoe(const struct flow_offload_tuple *t)
+{
 	u8 i;
 
-	if (!t || t->encap_num > NF_FLOW_TABLE_ENCAP_MAX)
+	if (!t)
 		return false;
 
 	for (i = 0; i < t->encap_num; i++) {
@@ -290,12 +321,10 @@ static bool bcm63138_tuple_has_rx_pppoe(unsigned long cookie)
 	return false;
 }
 
-static u16 bcm63138_calc_tx_mtu(unsigned long cookie,
+static u16 bcm63138_calc_tx_mtu(const struct flow_offload_tuple *t,
 				const struct net_device *odev,
 				bool tx_pppoe)
 {
-	const struct flow_offload_tuple *t =
-		(const struct flow_offload_tuple *)cookie;
 	u32 mtu = READ_ONCE(odev->mtu);
 
 	if (tx_pppoe && mtu > PPPOE_SES_HLEN)
@@ -328,6 +357,8 @@ static int bcm63138_flow_offload_replace(struct bcm63138_flow_offload *offload,
 {
 	struct flow_rule *rule = flow_cls_offload_flow_rule(cls);
 	struct net_device *idev = NULL, *odev = NULL;
+	const struct flow_offload_tuple *tuple;
+	bool br_pvid_tagged_to_cpu = false;
 	struct bcm63138_flow_spec spec = {};
 	struct ethhdr eth_hdr = {};
 	struct flow_action_entry *act;
@@ -359,6 +390,10 @@ static int bcm63138_flow_offload_replace(struct bcm63138_flow_offload *offload,
 
 	{
 		struct flow_match_meta match;
+#if IS_REACHABLE(CONFIG_BRIDGE) && IS_ENABLED(CONFIG_BRIDGE_VLAN_FILTERING)
+		struct net_device *br;
+		u16 pvid = 0;
+#endif
 
 		flow_rule_match_meta(rule, &match);
 		rcu_read_lock();
@@ -369,6 +404,18 @@ static int bcm63138_flow_offload_replace(struct bcm63138_flow_offload *offload,
 			offload->rejected_non_sf2++;
 			return -EOPNOTSUPP;
 		}
+#if IS_REACHABLE(CONFIG_BRIDGE) && IS_ENABLED(CONFIG_BRIDGE_VLAN_FILTERING)
+		/* b53 configures CPU/IMP port 8 tagged in all bridge VLANs
+		 * (untag_vlan_aware_bridge_pvid = true), so Runner HW always
+		 * receives the PVID 802.1Q tag on wire even for untagged ports.
+		 */
+		if (netif_is_bridge_port(idev)) {
+			br = netdev_master_upper_dev_get_rcu(idev);
+			if (br && br_vlan_enabled(br) &&
+			    br_vlan_get_pvid_rcu(idev, &pvid) == 0 && pvid)
+				br_pvid_tagged_to_cpu = true;
+		}
+#endif
 		rcu_read_unlock();
 	}
 
@@ -391,24 +438,22 @@ static int bcm63138_flow_offload_replace(struct bcm63138_flow_offload *offload,
 		spec.ip_proto = match.key->ip_proto;
 	}
 
-	if (spec.ip_proto != IPPROTO_TCP && spec.ip_proto != IPPROTO_UDP) {
-		offload->rejected_unsupported++;
-		return -EOPNOTSUPP;
-	}
-
-	if (!flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_PORTS)) {
-		offload->rejected_unsupported++;
-		return -EOPNOTSUPP;
-	}
-
-	{
+	if (spec.ip_proto == IPPROTO_TCP || spec.ip_proto == IPPROTO_UDP) {
 		struct flow_match_ports match;
+
+		if (!flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_PORTS)) {
+			offload->rejected_unsupported++;
+			return -EOPNOTSUPP;
+		}
 
 		flow_rule_match_ports(rule, &match);
 		spec.orig_sport = match.key->src;
 		spec.orig_dport = match.key->dst;
 		ports_pair[0] = match.key->src;
 		ports_pair[1] = match.key->dst;
+	} else if (spec.ip_proto != IPPROTO_GRE) {
+		offload->rejected_unsupported++;
+		return -EOPNOTSUPP;
 	}
 
 	switch (addr_type) {
@@ -461,8 +506,21 @@ static int bcm63138_flow_offload_replace(struct bcm63138_flow_offload *offload,
 		spec.rx_vlan_num++;
 	}
 
+	tuple = bcm63138_cls_tuple(cls->cookie, &spec);
+
+	/* nf_flow_table_offload omits KEY_VLAN when in_vlan_ingress is set
+	 * (DEV_PATH_BR_VLAN_UNTAG_HW) or for untagged PVID ports routed via
+	 * br-lan (DEV_PATH_BR_VLAN_KEEP), yet SF2 delivers that PVID tag to
+	 * Runner HW before DSA RX software-untagging runs.
+	 */
+	if (tuple && tuple->in_vlan_ingress)
+		spec.rx_vlan_num += hweight8(tuple->in_vlan_ingress &
+					     GENMASK(tuple->encap_num ? tuple->encap_num - 1 : 0, 0));
+	else if (br_pvid_tagged_to_cpu && spec.rx_vlan_num == 0)
+		spec.rx_vlan_num++;
+
 	if (flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_PPPOE) ||
-	    bcm63138_tuple_has_rx_pppoe(cls->cookie))
+	    bcm63138_tuple_has_rx_pppoe(tuple))
 		spec.rx_pppoe = true;
 
 	flow_action_for_each(i, act, &rule->action) {
@@ -595,7 +653,7 @@ static int bcm63138_flow_offload_replace(struct bcm63138_flow_offload *offload,
 		return err;
 	}
 
-	tx_mtu = bcm63138_calc_tx_mtu(cls->cookie, odev, spec.tx_pppoe);
+	tx_mtu = bcm63138_calc_tx_mtu(tuple, odev, spec.tx_pppoe);
 
 	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
 	if (!entry)
@@ -669,6 +727,8 @@ static int bcm63138_flow_offload_replace(struct bcm63138_flow_offload *offload,
 	if (spec.is_ipv6) {
 		entry->v6.orig_saddr = spec.v6.orig_saddr;
 		entry->v6.orig_daddr = spec.v6.orig_daddr;
+		entry->v6.new_saddr = spec.v6.new_saddr;
+		entry->v6.new_daddr = spec.v6.new_daddr;
 	} else {
 		entry->v4.orig_saddr = spec.v4.orig_saddr;
 		entry->v4.orig_daddr = spec.v4.orig_daddr;
@@ -825,7 +885,9 @@ int bcm63138_flow_offload_setup_tc(struct bcm63138_flow_offload *offload,
 
 		flow_block_cb_incref(block_cb);
 		flow_block_cb_add(block_cb, f);
+		spin_lock(&offload->block_cb_lock);
 		list_add_tail(&block_cb->driver_list, &offload->block_cb_list);
+		spin_unlock(&offload->block_cb_lock);
 		return 0;
 
 	case FLOW_BLOCK_UNBIND:
@@ -837,7 +899,9 @@ int bcm63138_flow_offload_setup_tc(struct bcm63138_flow_offload *offload,
 
 		if (!flow_block_cb_decref(block_cb)) {
 			flow_block_cb_remove(block_cb, f);
+			spin_lock(&offload->block_cb_lock);
 			list_del(&block_cb->driver_list);
+			spin_unlock(&offload->block_cb_lock);
 		}
 		return 0;
 
@@ -866,29 +930,29 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 {
 	struct bcm63138_flow_offload *offload = cb_priv;
 	struct flow_block_offload *f = type_data;
-	struct flow_block_cb *block_cb;
+	struct flow_block_cb *block_cb, *pos;
+	bool has_active = false;
 	flow_setup_cb_t *cb;
 
-	if (!netdev || type != TC_SETUP_FT)
+	if (!netdev || !f || !f->block || type != TC_SETUP_FT)
 		return -EOPNOTSUPP;
 
 	if (f->binder_type != FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS)
 		return -EOPNOTSUPP;
 
-	/* If the flowtable only contains indirect devices (e.g. VLAN/PPPoE),
-	 * attach the real hardware handler once; otherwise attach no-op so
-	 * conduit's block_cb is not invoked twice per flow.
-	 */
-	if (flow_block_cb_lookup(f->block, bcm63138_flow_offload_block_cb,
-				 offload))
-		cb = bcm63138_indr_noop_block_cb;
-	else
-		cb = bcm63138_flow_offload_block_cb;
-
 	f->driver_block_list = &offload->block_cb_list;
 
 	switch (f->command) {
 	case FLOW_BLOCK_BIND:
+		list_for_each_entry(pos, &f->block->cb_list, list) {
+			if (pos->cb == bcm63138_flow_offload_block_cb &&
+			    pos->cb_priv == offload) {
+				has_active = true;
+				break;
+			}
+		}
+		cb = has_active ? bcm63138_indr_noop_block_cb :
+				  bcm63138_flow_offload_block_cb;
 		block_cb = flow_indr_block_cb_alloc(cb, netdev, offload, NULL,
 						    f, netdev, sch, data,
 						    offload, cleanup);
@@ -897,7 +961,9 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 
 		flow_block_cb_incref(block_cb);
 		flow_block_cb_add(block_cb, f);
+		spin_lock(&offload->block_cb_lock);
 		list_add_tail(&block_cb->driver_list, &offload->block_cb_list);
+		spin_unlock(&offload->block_cb_lock);
 		return 0;
 
 	case FLOW_BLOCK_UNBIND:
@@ -912,8 +978,23 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 			return -ENOENT;
 
 		if (!flow_block_cb_decref(block_cb)) {
+			bool removed_active =
+				(block_cb->cb == bcm63138_flow_offload_block_cb);
+
 			flow_indr_block_cb_remove(block_cb, f);
+			spin_lock(&offload->block_cb_lock);
 			list_del(&block_cb->driver_list);
+			spin_unlock(&offload->block_cb_lock);
+
+			if (removed_active) {
+				list_for_each_entry(pos, &f->block->cb_list, list) {
+					if (pos->cb == bcm63138_indr_noop_block_cb &&
+					    pos->cb_priv == offload) {
+						pos->cb = bcm63138_flow_offload_block_cb;
+						break;
+					}
+				}
+			}
 		}
 		return 0;
 
@@ -952,11 +1033,14 @@ static int bcm63138_hwnat_debugfs_show(struct seq_file *s, void *unused)
 		bcm63138_flow_sync_hw_stats(e, NULL, NULL);
 		if (e->is_ipv6) {
 			seq_printf(s,
-				   "  ctx=%-4u sf2=%u->%u %-3s [%pI6c]:%u -> [%pI6c]:%u mtu=%u cmd64=%u pkts=%llu bytes=%llu idle_ms=%u\n",
+				   "  ctx=%-4u sf2=%u->%u %-3s [%pI6c]:%u -> [%pI6c]:%u (xlate [%pI6c]:%u -> [%pI6c]:%u) mtu=%u cmd64=%u pkts=%llu bytes=%llu idle_ms=%u\n",
 				   e->ctx_idx, e->in_sf2_port, e->out_sf2_port,
-				   e->ip_proto == IPPROTO_TCP ? "tcp" : "udp",
+				   e->ip_proto == IPPROTO_TCP ? "tcp" :
+				   (e->ip_proto == IPPROTO_UDP ? "udp" : "gre"),
 				   &e->v6.orig_saddr, ntohs(e->orig_sport),
 				   &e->v6.orig_daddr, ntohs(e->orig_dport),
+				   &e->v6.new_saddr, ntohs(e->new_sport),
+				   &e->v6.new_daddr, ntohs(e->new_dport),
 				   e->mtu, e->cmdlist_len64,
 				   e->total_pkts, e->total_bytes,
 				   jiffies_to_msecs(jiffies - e->last_used));
@@ -964,7 +1048,8 @@ static int bcm63138_hwnat_debugfs_show(struct seq_file *s, void *unused)
 			seq_printf(s,
 				   "  ctx=%-4u sf2=%u->%u %-3s %pI4:%u -> %pI4:%u (xlate %pI4:%u -> %pI4:%u) mtu=%u cmd64=%u pkts=%llu bytes=%llu idle_ms=%u\n",
 				   e->ctx_idx, e->in_sf2_port, e->out_sf2_port,
-				   e->ip_proto == IPPROTO_TCP ? "tcp" : "udp",
+				   e->ip_proto == IPPROTO_TCP ? "tcp" :
+				   (e->ip_proto == IPPROTO_UDP ? "udp" : "gre"),
 				   &e->v4.orig_saddr, ntohs(e->orig_sport),
 				   &e->v4.orig_daddr, ntohs(e->orig_dport),
 				   &e->v4.new_saddr, ntohs(e->new_sport),
@@ -992,6 +1077,7 @@ struct bcm63138_flow_offload *bcm63138_flow_offload_init(struct net_device *ndev
 
 	offload->ndev = ndev;
 	mutex_init(&offload->lock);
+	spin_lock_init(&offload->block_cb_lock);
 	INIT_LIST_HEAD(&offload->flow_list);
 	INIT_LIST_HEAD(&offload->block_cb_list);
 

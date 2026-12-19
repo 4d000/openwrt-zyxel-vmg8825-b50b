@@ -100,7 +100,21 @@ apk add kmod-fs-ext4 block-mount samba4-server luci-app-samba4
 ```
 Format a USB 3.0 SSD/HDD as `ext4` for best speed and reliability.
 
-### E. Built-in Performance Tuning (Already Pre-Configured)
+### E. Built-in Performance Tuning & Hardware Offload Coverage
 You do **not** need to manually tweak IRQ/RPS or firewall offloading — `etc/uci-defaults/99_vmg8825_perf`, `etc/init.d/vmg8825-irq`, `etc/hotplug.d/net/99-vmg8825-rps`, and `etc/sysctl.d/99-vmg8825.conf` automatically configure:
-- **4-Core Broadcom Runner Hardware NAT** (`flow_offloading=1`, `flow_offloading_hw=1`) with `FLOW_OFFLOAD_XMIT_DIRECT` bridge bypass (`940+ Mbps` WAN↔LAN at `~6%` CPU).
+- **4-Core Broadcom Runner Hardware NAT** (`flow_offloading=1`, `flow_offloading_hw=1`) with `FLOW_OFFLOAD_XMIT_DIRECT` bridge bypass (`941+ Mbps` WAN↔LAN at `~6–7%` CPU).
 - **2-Stage Dual-Core Pipeline:** `eth0` IRQ pinned to `CPU1`, `eth0` RPS on `CPU0`, Wi-Fi RPS spread across `CPU0+CPU1`, and PL310 L2 cache + `DHDHDR` TX cache-sync fast-path for `brcmfmac`.
+
+#### Live-Verified Runner Hardware Offload Scenarios
+You can inspect active offloaded flows and error counters live via `cat /sys/kernel/debug/bcm63138_rdp/hwnat` or `vmg8825-diag` (see [docs/TINKERING_AND_HARDWARE.md](TINKERING_AND_HARDWARE.md#5-verifying-hardware-offload--performance-live)):
+
+| Scenario | Offload Path | Verified Result & Notes |
+| :--- | :---: | :--- |
+| **Plain IPv4 Routing / NAT (`wan` ↔ `br-lan`)** | Runner HW NAT | **941–942 Mbps** (`~6–7%` CPU) |
+| **Single 802.1Q VLAN (`lanX.VID` / `br-lan.VID`)** | Runner HW NAT | **~929–938 Mbps** (`1.3–2.1%` CPU) |
+| **Double 802.1Q VLAN (QinQ)** | Runner HW NAT | **~852–922 Mbps** DL (`1.2–1.5%` CPU); set underlying port MTU to `1508` if passing full `1500B` IP payload across 2× VLAN tags |
+| **Bridge VLAN Filtering (`vlan_filtering=1`)** | Runner HW NAT | **~923–938 Mbps** (`1.3–3.4%` CPU) across tagged trunk SVIs and PVID/untagged access ports |
+| **PPPoE & PPPoE-over-802.1Q VLAN** | Runner HW NAT | **~800–935 Mbps** (`1.3–1.9%` CPU) with Runner L2/L3 PPPoE header push/strip |
+| **RFC 4638 PPPoE (`MTU 1500`)** | Runner HW NAT | **1500-byte DF MTU** verified end-to-end; set the underlying DSA port (`wan`/`lanX`) MTU to `1508` (raises `eth0` to `1512` and enables SF2 jumbo frames) |
+| **IPv6 Routing, NAT66 & IPv6-over-PPPoE** | Runner HW NAT | **~924–926 Mbps** UL on routed IPv6 / NAT66 (`1.5–2.1%` CPU) |
+| **Wi-Fi (`brcmfmac`) & GREv0 Tunnels** | Software Flowtable | Automatically handled by OpenWrt software flow offloading (`DHDHDR` + PL310 + dual-core RPS) rather than Runner switch-to-switch offloads |

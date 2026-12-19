@@ -1,0 +1,74 @@
+Subject: [PATCH] net: dsa: bcm_sf2: wire b53 MTU/jumbo configuration and init jumbo_size_reg
+
+`b53_common.c` already implements `b53_change_mtu()` and
+`b53_get_max_mtu()` using `B53_JUMBO_PAGE`, and `b53_switch_chips` defines
+`jumbo_size_reg`, however:
+1. `b53_switch_init()` never copied `chip->jumbo_size_reg` to
+   `dev->jumbo_size_reg`, leaving it 0 (`B53_JUMBO_PAGE` reg 0x00 instead
+   of `B53_JUMBO_MAX_SIZE` 0x05).
+2. `bcm_sf2_ops` did not expose `.port_change_mtu` / `.port_max_mtu`,
+   clamping DSA user ports (`lan1..lan4`, `wan`) at MTU 1500 and blocking
+   RFC 4638 (MTU 1500 PPPoE, requiring MTU 1508+ on the underlying port).
+
+Export `b53_change_mtu()` and `b53_get_max_mtu()`, initialize
+`dev->jumbo_size_reg`, and wire them into `bcm_sf2_ops`.
+
+--- a/drivers/net/dsa/b53/b53_common.c
++++ b/drivers/net/dsa/b53/b53_common.c
+@@ -2614,7 +2614,7 @@
+ }
+ EXPORT_SYMBOL(b53_set_mac_eee);
+ 
+-static int b53_change_mtu(struct dsa_switch *ds, int port, int mtu)
++int b53_change_mtu(struct dsa_switch *ds, int port, int mtu)
+ {
+ 	struct b53_device *dev = ds->priv;
+ 	bool enable_jumbo;
+@@ -2631,8 +2631,9 @@
+ 
+ 	return b53_set_jumbo(dev, enable_jumbo, allow_10_100);
+ }
++EXPORT_SYMBOL(b53_change_mtu);
+ 
+-static int b53_get_max_mtu(struct dsa_switch *ds, int port)
++int b53_get_max_mtu(struct dsa_switch *ds, int port)
+ {
+ 	struct b53_device *dev = ds->priv;
+ 
+@@ -2641,6 +2642,7 @@
+ 
+ 	return B53_MAX_MTU;
+ }
++EXPORT_SYMBOL(b53_get_max_mtu);
+ 
+ int b53_set_ageing_time(struct dsa_switch *ds, unsigned int msecs)
+ {
+@@ -3086,6 +3088,7 @@
+ 			dev->vta_regs[1] = chip->vta_regs[1];
+ 			dev->vta_regs[2] = chip->vta_regs[2];
+ 			dev->jumbo_pm_reg = chip->jumbo_pm_reg;
++			dev->jumbo_size_reg = chip->jumbo_size_reg;
+ 			dev->imp_port = chip->imp_port;
+ 			dev->num_vlans = chip->vlans;
+ 			dev->num_arl_bins = chip->arl_bins;
+--- a/drivers/net/dsa/b53/b53_priv.h
++++ b/drivers/net/dsa/b53/b53_priv.h
+@@ -544,5 +544,7 @@
+ int b53_eee_init(struct dsa_switch *ds, int port, struct phy_device *phy);
+ bool b53_support_eee(struct dsa_switch *ds, int port);
+ int b53_set_mac_eee(struct dsa_switch *ds, int port, struct ethtool_keee *e);
++int b53_change_mtu(struct dsa_switch *ds, int port, int mtu);
++int b53_get_max_mtu(struct dsa_switch *ds, int port);
+ 
+ #endif
+--- a/drivers/net/dsa/bcm_sf2.c
++++ b/drivers/net/dsa/bcm_sf2.c
+@@ -1258,6 +1258,8 @@
+ 	.port_mirror_del	= b53_mirror_del,
+ 	.port_mdb_add		= b53_mdb_add,
+ 	.port_mdb_del		= b53_mdb_del,
++	.port_change_mtu	= b53_change_mtu,
++	.port_max_mtu		= b53_get_max_mtu,
+ };
+ 
+ struct bcm_sf2_of_data {

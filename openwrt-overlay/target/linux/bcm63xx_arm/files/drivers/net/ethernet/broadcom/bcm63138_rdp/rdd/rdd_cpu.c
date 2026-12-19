@@ -839,7 +839,7 @@ BL_LILAC_RDD_ERROR_DTE rdd_cpu_tx_write_eth_abs(struct device *dev,
     struct sk_buff *batch[32];
     dma_addr_t batch_dma[32];
     uint16_t batch_len[32];
-    uint32_t cpu_tx_descriptor, len = skb->len;
+    uint32_t cpu_tx_descriptor, len = skb->len, sync_len = skb->len;
     uint32_t limit = g_cpu_tx_abs_packet_limit;
     uint32_t i, n_freed = 0;
     uint16_t free_index;
@@ -850,7 +850,6 @@ BL_LILAC_RDD_ERROR_DTE rdd_cpu_tx_write_eth_abs(struct device *dev,
     /* Lock-free DMA cache clean (runs in parallel on CPU0 and CPU1!) */
     /* Forwarded eth0 page_pool frames already have full payload in DDR; only headers were modified */
     {
-        uint32_t sync_len = len;
         if (likely(skb->pp_recycle && skb->dev &&
                    skb->skb_iif == skb->dev->ifindex &&
                    !skb_cloned(skb) && skb->ip_summed != CHECKSUM_PARTIAL))
@@ -867,7 +866,7 @@ BL_LILAC_RDD_ERROR_DTE rdd_cpu_tx_write_eth_abs(struct device *dev,
 
     if (unlikely(!g_abs_free_count)) {
         bdmf_fastlock_unlock_irq(&int_lock_irq, flags);
-        dma_unmap_single(dev, dma, len, DMA_TO_DEVICE);
+        dma_unmap_single(dev, dma, sync_len, DMA_TO_DEVICE);
         for (i = 0; i < n_freed; i++) {
             dma_unmap_single(dev, batch_dma[i], batch_len[i], DMA_TO_DEVICE);
             dev_consume_skb_any(batch[i]);
@@ -880,7 +879,7 @@ BL_LILAC_RDD_ERROR_DTE rdd_cpu_tx_write_eth_abs(struct device *dev,
     RDD_CPU_TX_DESCRIPTOR_CORE_VALID_READ(cpu_tx_descriptor_valid, cpu_tx_descriptor_ptr);
     if (unlikely(cpu_tx_descriptor_valid)) {
         bdmf_fastlock_unlock_irq(&int_lock_irq, flags);
-        dma_unmap_single(dev, dma, len, DMA_TO_DEVICE);
+        dma_unmap_single(dev, dma, sync_len, DMA_TO_DEVICE);
         for (i = 0; i < n_freed; i++) {
             dma_unmap_single(dev, batch_dma[i], batch_len[i], DMA_TO_DEVICE);
             dev_consume_skb_any(batch[i]);
@@ -897,7 +896,7 @@ BL_LILAC_RDD_ERROR_DTE rdd_cpu_tx_write_eth_abs(struct device *dev,
 
     g_abs_skbs[free_index] = skb;
     g_abs_dmas[free_index] = dma;
-    g_abs_lens[free_index] = (uint16_t)len;
+    g_abs_lens[free_index] = (uint16_t)sync_len;
     g_cpu_tx_data_pointers_reference_array[free_index] = (rdd_phys_addr_t)swap4bytes((uint32_t)dma);
 
     cpu_tx_descriptor = 0;

@@ -376,7 +376,7 @@ static void bcm63138_unimac_init(struct bcm63138_conduit_priv *priv)
 	/* UNIMAC 1 (EMAC 1): 1000M full-duplex, promis_en, crc_fwd, pause_fwd, no_lgth_check */
 	unimac = ioremap(0x802d5000, 0x100);
 	if (unimac) {
-		writel(cpu_to_be32(1536), unimac + 0x14); /* FRM_LEN */
+		writel(cpu_to_be32(1600), unimac + 0x14); /* FRM_LEN */
 		writel(cpu_to_be32(0x010020d8), unimac + 0x08); /* sw_reset=1 */
 		udelay(10);
 		writel(cpu_to_be32(0x010000d8), unimac + 0x08); /* sw_reset=0 */
@@ -434,7 +434,7 @@ static int bcm63138_rdp_sdk_init(struct bcm63138_conduit_priv *priv)
 	{
 		u32 tm_mb = (priv->rsv_size >= (28 << 20)) ? 24 : 16;
 
-		dpi_cfg.mtu_size = 1536;
+		dpi_cfg.mtu_size = 1600;
 		/* 40B DDR headroom + 18B DDR_PACKET_PAYLOAD_OFFSET = 58B (RDPA_CMD_LIST_HEADROOM) */
 		dpi_cfg.headroom_size = 40;
 		dpi_cfg.runner_freq = 800;
@@ -621,7 +621,7 @@ static int bcm63138_conduit_probe(struct platform_device *pdev)
 
 	ndev->netdev_ops = &bcm63138_conduit_netdev_ops;
 	ndev->min_mtu = ETH_MIN_MTU;
-	ndev->max_mtu = 1536;
+	ndev->max_mtu = 1580;
 	/* DSA conduit uses internal Runner TX lock; bypass qdisc & HARD_TX_LOCK */
 	ndev->priv_flags |= IFF_NO_QUEUE;
 	ndev->lltx = true;
