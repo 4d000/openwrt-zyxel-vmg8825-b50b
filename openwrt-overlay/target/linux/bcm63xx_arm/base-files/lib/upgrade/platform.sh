@@ -36,6 +36,12 @@ platform_prepare_bcm4908img() {
 					;;
 			esac
 		fi
+	else
+		if ! bcm4908img jffs2mv -i "$img" "cferam.*" "$cferam"; then
+			echo "Failed to update $cferam in OEM JFFS2; aborting before erase!" >&2
+			rm -f "$img"
+			exit 1
+		fi
 	fi
 
 	if [ "$size" -gt 20 ]; then
@@ -45,6 +51,12 @@ platform_prepare_bcm4908img() {
 			BCM63138_FW_FORMAT="bcm4908img"
 			cp "$src" "$dst"
 			return 0
+		fi
+	else
+		if ! bcm4908img jffs2mv -i "$img" "cferam.*" "$cferam"; then
+			echo "Failed to update $cferam in OEM JFFS2; aborting before erase!" >&2
+			rm -f "$img"
+			exit 1
 		fi
 	fi
 
@@ -262,6 +274,12 @@ platform_do_upgrade() {
 			}
 			rm -f "$saved_cfe"
 		fi
+	else
+		if ! bcm4908img jffs2mv -i "$img" "cferam.*" "$cferam"; then
+			echo "Failed to update $cferam in OEM JFFS2; aborting before erase!" >&2
+			rm -f "$img"
+			exit 1
+		fi
 	fi
 
 	local ubi_idx=$(find_mtd_index ubi)
@@ -282,23 +300,14 @@ platform_do_upgrade() {
 			exit 1
 		}
 	else
-		# Unified JFFS2 Zyxel OEM image: strip 20-byte WFI trailer, write raw
-		# JFFS2 to firmware, then rename cferam.000 -> cferam.XXX via JFFS2 mount.
+		# Unified JFFS2 Zyxel OEM image: cferam.XXX was already updated in-place
+		# by bcm4908img jffs2mv above; strip 20-byte WFI trailer and write cleanly.
 		local img_size=$(wc -c < "$img")
 		head -c $((img_size - 20)) "$img" | mtd write - "$PART_NAME" || {
 			echo "Failed to write OEM JFFS2 to $PART_NAME" >&2
 			rm -f "$img"
 			exit 1
 		}
-		local mnt="/tmp/sysupgrade-oem-jffs2"
-		mkdir -p "$mnt"
-		if mount -t jffs2 "mtd:$PART_NAME" "$mnt" 2>/dev/null; then
-			local cur_cfe=$(ls "$mnt"/cferam.??? 2>/dev/null | head -n 1)
-			[ -n "$cur_cfe" ] && [ "$cur_cfe" != "$mnt/$cferam" ] && mv "$cur_cfe" "$mnt/$cferam"
-			sync
-			umount "$mnt" 2>/dev/null
-		fi
-		rm -rf "$mnt"
 
 		# Clear stale zcfg_config.json* from Zyxel 'data' partition so cross-branch
 		# return-to-stock (e.g. ABLZ <-> ABNY) regenerates a clean default config
