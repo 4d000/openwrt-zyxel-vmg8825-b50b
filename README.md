@@ -45,7 +45,7 @@ Mainline **OpenWrt (Linux 6.18)** port for the **Zyxel VMG8825-B50B** (also wide
 | **Native Persistent NAND Boot** | Working | Dual-bank `ofpart_bcm4908` (`bootfs` + UBI `rootfs` + 142 MiB UBIFS `/overlay`) |
 | **Zero-Serial Web GUI Install** | Working | Tested live on WindTre `ABLZ` (`4543`) and Generic `ABNY` (`454A`) |
 | **Live OpenWrt Upgrades (`sysupgrade`)** | Working | Preserves `/etc/config`, SSH keys, and `cferam.XXX` automatically |
-| **2-Click Return to Stock Zyxel OEM** | Working | Flash any official Zyxel `.bin` directly from LuCI (`platform.sh` handles JFFS2 + `/data` reset) |
+| **2-Click Return to Stock Zyxel OEM** | Working | Flash any official Zyxel `.bin` directly from LuCI (`platform.sh` handles JFFS2 + schema map refresh while keeping your stock Zyxel config) |
 | **Gigabit LAN / WAN Routing + NAT** | Working | **940+ Mbps** line-rate via 4-Core Runner HW NAT (`~6–7%` CPU); supports 802.1Q single/double VLANs, Bridge VLAN Filtering, PPPoE (incl. RFC 4638 MTU 1500), and IPv6/NAT66 |
 | **5× Gigabit Managed Switch (DSA)** | Working | Per-port VLAN filtering (`lan1`–`lan4` + `wan`) and configurable port MTU / jumbo frames (for RFC 4638 / QinQ) |
 | **5 GHz Wi-Fi (BCM43664 4×4 AC)** | Working | Works out of the box (`linux-firmware`); up to **~600 Mbps** with optional local `V5.13` blob extract |
@@ -118,7 +118,9 @@ All benchmarks were measured on real VMG8825-B50B hardware (Linux 6.18.60, 4-cor
      --brand generic \
      -o openwrt-vmg8825-factory.ras.bin
 
-   # For forum debrand mods (Takuya, nontiseguo, desigabri — omits --brand to copy mod header):
+   # For forum debrand mods (Takuya, nontiseguo, desigabri — omits --brand to copy mod header;
+   # if you only have an official Zyxel .bin like V513ABNY2C0.bin for an ABNY-on-WindTre mod,
+   # pass --fw-version "V5.17(ABNY.9)C0" --model-id 4543 instead):
    python3 scripts/vmg8825_factory_builder.py \
      --oem /path/to/your_current_mod.bin \
      --openwrt openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin \
@@ -131,7 +133,7 @@ All benchmarks were measured on real VMG8825-B50B hardware (Linux 6.18.60, 4-cor
    ```bash
    ssh root@192.168.1.1 "vmg8825-extract-wifi-fw && reboot"
    ```
-   *(If your router originally came with `V5.17`, extract from a `V5.13` `.bin` on your PC instead — see [docs/INSTALLATION.md#step-a4](docs/INSTALLATION.md#step-a4--enable-both-wi-fi-radios-required-for-24-ghz--best-5-ghz). Extracted blobs are added to `/etc/sysupgrade.conf` automatically so they survive every future upgrade!)*
+   *(If your router was running `V5.17` — even via a single flash of a `V5.17` debrand mod like `nontiseguo`/`Takuya` — your backup bank holds `V5.17`, so extract from an official `V5.13` `.bin` on your PC instead — see [docs/INSTALLATION.md#step-a4](docs/INSTALLATION.md#step-a4--enable-both-wi-fi-radios-required-for-24-ghz--best-5-ghz). Extracted blobs are added to `/etc/sysupgrade.conf` automatically so they survive every future upgrade!)*
 7. **Back up your factory NAND partitions** right away as described in [docs/INSTALLATION.md](docs/INSTALLATION.md#3-best-practice-backup-procedure-do-not-skip).
 
 ---

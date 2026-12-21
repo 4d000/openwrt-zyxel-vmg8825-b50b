@@ -16,17 +16,22 @@
  
  static long long bcm4908_partitions_fw_offset(void)
  {
-@@ -47,19 +49,106 @@
+@@ -47,19 +49,113 @@
  	return -ENOENT;
  }
  
++/* Match Broadcom CFE-ROM: unsigned seq comparison with (0, 999) wrap only */
 +static int bcm4908_cferam_newer(int a, int b)
 +{
-+	if (b < 0)
-+		return 1;
 +	if (a < 0)
 +		return 0;
-+	return ((a - b + 1000) % 1000) < 500 && a != b;
++	if (b < 0)
++		return 1;
++	if (a == 0 && b == 999)
++		return 1;
++	if (a == 999 && b == 0)
++		return 0;
++	return a > b;
 +}
 +
 +static int bcm4908_scan_cferam_seq(struct mtd_info *mtd, u64 part_off, u64 part_size)
@@ -63,6 +68,8 @@
 +
 +			nodetype = le16_to_cpu(d->nodetype.v16);
 +			if (nodetype == JFFS2_NODETYPE_DIRENT &&
++			    le32_to_cpu(d->pino.v32) == 1 &&
++			    le32_to_cpu(d->ino.v32) != 0 &&
 +			    d->nsize == 10 &&
 +			    retlen >= sizeof(struct jffs2_raw_dirent) + 10 &&
 +			    !memcmp(d->name, "cferam.", 7) &&
@@ -104,7 +111,7 @@
 +			seq = bcm4908_scan_cferam_seq(mtd, parts[i].offset, parts[i].size);
 +			pr_info("ofpart_bcm4908: bank %d @0x%llx cferam=%03d\n",
 +				i, (unsigned long long)parts[i].offset, seq);
-+			if (seq >= 0 && bcm4908_cferam_newer(seq, best_seq)) {
++			if (seq >= 0 && (bcm4908_cferam_newer(seq, best_seq) || seq == best_seq)) {
 +				best_seq = seq;
 +				active_idx = i;
 +			}

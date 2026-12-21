@@ -192,7 +192,7 @@ def jffs2_rtime_decompress(src: bytes, dst_len: int) -> bytes:
 def extract_jffs2_files(buf: bytes, max_scan: int = BOOTFS_SIZE) -> dict:
     """Extract all top-level regular files from a little-endian JFFS2 bootfs image."""
     limit = min(len(buf), max_scan)
-    dirents = {}   # name -> (version, ino)
+    dirents = {}   # name -> (version, ino, ftype)
     inodes = {}    # ino -> list of (version, offset, data_bytes, isize)
     pos = 0
 
@@ -213,10 +213,10 @@ def extract_jffs2_files(buf: bytes, max_scan: int = BOOTFS_SIZE) -> dict:
         if nodetype == JFFS2_NODETYPE_DIRENT and totlen >= 40:
             pino, version, ino, _mctime, nsize, ftype = struct.unpack_from("<IIIIBB", buf, pos + 12)
             name = buf[pos + 40 : pos + 40 + nsize].decode("ascii", "replace")
-            if pino == 1 and ino != 0:
+            if pino == 1:
                 prev = dirents.get(name)
                 if prev is None or version >= prev[0]:
-                    dirents[name] = (version, ino)
+                    dirents[name] = (version, ino, ftype)
         elif nodetype == JFFS2_NODETYPE_INODE and totlen >= 68:
             (
                 ino, version, _mode, _uid, _gid, isize,
@@ -238,7 +238,9 @@ def extract_jffs2_files(buf: bytes, max_scan: int = BOOTFS_SIZE) -> dict:
         pos = (pos + totlen + 3) & ~3
 
     files = {}
-    for name, (_, ino) in dirents.items():
+    for name, (_, ino, ftype) in dirents.items():
+        if ino == 0 or ftype != DT_REG:
+            continue
         frags = inodes.get(ino, [])
         if not frags:
             files[name] = b""
@@ -378,9 +380,11 @@ def make_jffs2_bootfs(file_list: list, pad_size: int = BOOTFS_SIZE) -> bytes:
             out.extend(b"\xff" * pad)
             eb_used = 0
 
-    for name, data in file_list:
+    # Emit all dirents first (inside eraseblock 0) so tools like upstream
+    # `bcm4908img bootfs ls/mv` (which stop at the first 0xFFFF padding) see
+    # every file in bootfs, then emit file data inodes.
+    for idx, (name, _data) in enumerate(file_list):
         name_b = name.encode("ascii")
-        # 1. Dirent node (parent ino = 1)
         totlen = 40 + len(name_b)
         ensure_space((totlen + 3) & ~3)
         hdr = struct.pack("<HHI", JFFS2_MAGIC_BITMASK, JFFS2_NODETYPE_DIRENT, totlen)
@@ -389,7 +393,7 @@ def make_jffs2_bootfs(file_list: list, pad_size: int = BOOTFS_SIZE) -> bytes:
             "<IIIIBBH",
             1,          # pino (root)
             1,          # version
-            ino,        # ino
+            ino + idx,  # ino
             0,          # mctime
             len(name_b),
             DT_REG,
@@ -402,7 +406,9 @@ def make_jffs2_bootfs(file_list: list, pad_size: int = BOOTFS_SIZE) -> bytes:
         eb_used += len(dirent)
         align4()
 
-        # 2. Data inode(s) in 4096-byte page chunks (or 1 empty inode for 0-byte marker)
+    for idx, (_name, data) in enumerate(file_list):
+        file_ino = ino + idx
+        # Data inode(s) in 4096-byte page chunks (or 1 empty inode for 0-byte marker)
         ver = 1
         off = 0
         isize = len(data)
@@ -417,7 +423,7 @@ def make_jffs2_bootfs(file_list: list, pad_size: int = BOOTFS_SIZE) -> bytes:
             hdr_crc = jffs2_crc32(hdr)
             meta = struct.pack(
                 "<IIHHIIIIIIIIBBH",
-                ino,
+                file_ino,
                 ver,
                 0o100644,   # regular file rw-r--r--
                 0,          # uid
@@ -443,8 +449,6 @@ def make_jffs2_bootfs(file_list: list, pad_size: int = BOOTFS_SIZE) -> bytes:
             off += dsize
             if off >= isize:
                 break
-
-        ino += 1
 
     if len(out) > pad_size:
         raise ValueError(f"JFFS2 bootfs ({len(out)} bytes) exceeds {pad_size} bytes")

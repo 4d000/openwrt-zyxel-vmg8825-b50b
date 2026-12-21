@@ -65,7 +65,7 @@ This repository pins upstream OpenWrt to a tested commit (`OPENWRT_COMMIT` in `b
 ### Major Kernel Jumps (e.g., Linux `6.18` → `6.20` / `7.x`)
 A major kernel bump requires a short manual rebase:
 1. Update `KERNEL_PATCHVER` in `openwrt-overlay/target/linux/bcm63xx_arm/Makefile` and rename `config-6.18` + `patches-6.18/` to match the new kernel version.
-2. Refresh any conflicting patches in `patches-6.x/` (`700`–`710`) and `package/kernel/mac80211/patches/brcm/` (`872`–`877`).
+2. Refresh any conflicting patches in `patches-6.x/` (`700`–`712`) and `package/kernel/mac80211/patches/brcm/` (`872`–`877`).
 3. Update `bcm63138_conduit.c` / `bcm63138_flow_offload.c` if upstream Linux changed `net_device` or `nf_flow_table` APIs.
 4. Test-boot `initramfs.bin` via CFE TFTP (or flash onto the inactive bank) before publishing a new release.
 
@@ -79,7 +79,7 @@ A major kernel bump requires a short manual rebase:
 - **Who can help:** Anyone with an SFP transceiver (copper 1000BASE-T or fiber 1000BASE-X / GPON stick), serial UART access, and Broadcom `bcm_sf2` / SerDes familiarity.
 
 ### 2. Cleaning Up & Upstreaming `bcm63xx_arm` to `openwrt/openwrt`
-- Converting target kernel patches (`700`–`710`) into upstreamable Linux kernel + OpenWrt submissions.
+- Converting target kernel patches (`700`–`712`) into upstreamable Linux kernel + OpenWrt submissions.
 - Evaluating splitting the `bcm63138_rdp` Runner driver or contributing cleaner `nf_flow_table` offload hooks.
 - Rebasing onto upcoming OpenWrt stable release branches (`25.x` / `26.x`).
 

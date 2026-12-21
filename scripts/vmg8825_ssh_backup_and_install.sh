@@ -60,12 +60,31 @@ SSH_OPTS=(
 
 case "$CMD" in
 backup)
-	TARGET="${1:-root@192.168.1.1}"
-	OUTDIR="${2:-./vmg8825_nand_backup_$(date +%Y%m%d_%H%M%S)}"
 	FULL=0
+	POSITIONAL=()
 	for arg in "$@"; do
-		[ "$arg" = "--full" ] && FULL=1
+		case "$arg" in
+			--full)
+				FULL=1
+				;;
+			-h|--help)
+				usage
+				;;
+			-*)
+				echo "Unknown option: $arg" >&2
+				usage
+				;;
+			*)
+				POSITIONAL+=("$arg")
+				;;
+		esac
 	done
+	if [ ${#POSITIONAL[@]} -gt 2 ]; then
+		echo "Unexpected extra argument: ${POSITIONAL[2]}" >&2
+		usage
+	fi
+	TARGET="${POSITIONAL[0]:-root@192.168.1.1}"
+	OUTDIR="${POSITIONAL[1]:-./vmg8825_nand_backup_$(date +%Y%m%d_%H%M%S)}"
 
 	mkdir -p "$OUTDIR"
 	echo "[1/4] Reading /proc/mtd from $TARGET ..."

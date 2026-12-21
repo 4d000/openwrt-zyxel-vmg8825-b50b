@@ -36,12 +36,6 @@ platform_prepare_bcm4908img() {
 					;;
 			esac
 		fi
-	else
-		if ! bcm4908img jffs2mv -i "$img" "cferam.*" "$cferam"; then
-			echo "Failed to update $cferam in OEM JFFS2; aborting before erase!" >&2
-			rm -f "$img"
-			exit 1
-		fi
 	fi
 
 	if [ "$size" -gt 20 ]; then
@@ -51,12 +45,6 @@ platform_prepare_bcm4908img() {
 			BCM63138_FW_FORMAT="bcm4908img"
 			cp "$src" "$dst"
 			return 0
-		fi
-	else
-		if ! bcm4908img jffs2mv -i "$img" "cferam.*" "$cferam"; then
-			echo "Failed to update $cferam in OEM JFFS2; aborting before erase!" >&2
-			rm -f "$img"
-			exit 1
 		fi
 	fi
 
@@ -110,29 +98,71 @@ platform_save_existing_cferam() {
 	return 1
 }
 
-# Compute next cferam.XXX strictly higher than BOTH firmware banks so CFE
-# (cferom) is guaranteed to boot the newly flashed partition.
+# Compute next cferam.XXX strictly higher than BOTH firmware banks under
+# Broadcom CFE-ROM's exact comparison rule (unsigned > except (0, 999) wrap).
 platform_calc_new_cferam() {
-	local max_idx=-1 idx part parts
+	local act_part="firmware" act_idx=-1 bak_idx=-1 max_idx new_idx
 
 	# When bootfs is already split out (8 MiB), scan bootfs + firmware_backup
 	# instead of scanning the entire 188 MiB firmware (which includes UBI).
-	if [ -n "$(find_mtd_index bootfs)" ]; then
-		parts="bootfs firmware_backup"
+	[ -n "$(find_mtd_index bootfs)" ] && act_part="bootfs"
+
+	act_idx=$(platform_read_cferam_idx "$act_part") || act_idx=""
+	bak_idx=$(platform_read_cferam_idx "firmware_backup") || bak_idx=""
+	case "$act_idx" in
+		[0-9]*) act_idx=$(echo "$act_idx" | sed 's/^0*\([0-9]\)/\1/') ;;
+		*) act_idx=-1 ;;
+	esac
+	case "$bak_idx" in
+		[0-9]*) bak_idx=$(echo "$bak_idx" | sed 's/^0*\([0-9]\)/\1/') ;;
+		*) bak_idx=-1 ;;
+	esac
+
+	if [ "$bak_idx" -eq 999 ]; then
+		new_idx=0
 	else
-		parts="firmware firmware_backup"
+		max_idx="$act_idx"
+		[ "$bak_idx" -gt "$max_idx" ] && max_idx="$bak_idx"
+		[ "$max_idx" -lt 0 ] && max_idx=0
+		new_idx=$((max_idx + 1))
+		if [ "$new_idx" -ge 999 ] && [ "$bak_idx" -eq 0 ]; then
+			new_idx=998
+		elif [ "$new_idx" -ge 1000 ]; then
+			new_idx=999
+		fi
 	fi
 
-	for part in $parts; do
-		idx=$(platform_read_cferam_idx "$part")
-		if [ -n "$idx" ]; then
-			idx=$(expr "$idx" + 0)
-			[ "$idx" -gt "$max_idx" ] && max_idx="$idx"
-		fi
-	done
+	printf "cferam.%03d" "$new_idx"
+}
 
-	[ "$max_idx" -lt 0 ] && max_idx=0
-	printf "cferam.%03d" $(((max_idx + 1) % 1000))
+# Ensure a bcm4908img image carries $cferam in its bootfs BEFORE erasing NAND.
+platform_prepare_bootfs_cferam() {
+	local img="$1"
+	local cferam="$2"
+	local saved_cfe="/tmp/sysupgrade-saved-cferam.bin"
+	local old_cfe
+
+	old_cfe=$(bcm4908img bootfs -i "$img" ls 2>/dev/null | grep '^cferam\.[0-9][0-9][0-9]$' | head -n 1)
+	if [ -n "$old_cfe" ]; then
+		bcm4908img bootfs -i "$img" mv "$old_cfe" "$cferam" || {
+			echo "Failed to rename $old_cfe to $cferam" >&2
+			return 1
+		}
+		return 0
+	fi
+
+	# Public cferam-free image: rescue device's own cferam.XXX and inject
+	# it directly into the JFFS2 bootfs inside $img BEFORE touching NAND.
+	platform_save_existing_cferam "$saved_cfe" || {
+		echo "Failed to rescue existing cferam.XXX from NAND; aborting before erase!" >&2
+		return 1
+	}
+	bcm4908img bootfs -i "$img" add "$saved_cfe" "$cferam" || {
+		echo "Failed to inject $cferam into bootfs; aborting before erase!" >&2
+		rm -f "$saved_cfe"
+		return 1
+	}
+	rm -f "$saved_cfe"
 }
 
 platform_check_image() {
@@ -175,7 +205,6 @@ platform_check_image() {
 platform_do_upgrade_ubi() {
 	local img="$1"
 	local dir="/tmp/sysupgrade-bcm63138"
-	local saved_cfe="/tmp/sysupgrade-saved-cferam.bin"
 	local mtd_bootfs_size img_bootfs_size cferam
 
 	mtd_bootfs_size=$(grep '"bootfs"' /proc/mtd | sed 's/mtd[0-9]*:[ \t]*\([^ \t]*\).*/\1/')
@@ -189,25 +218,7 @@ platform_do_upgrade_ubi() {
 	fi
 
 	cferam=$(platform_calc_new_cferam)
-	if bcm4908img bootfs -i "$img" ls 2>/dev/null | grep -q "^cferam\.000$"; then
-		bcm4908img bootfs -i "$img" mv cferam.000 "$cferam" || {
-			echo "Failed to rename cferam.000 to $cferam" >&2
-			return 1
-		}
-	else
-		# Public cferam-free image: rescue device's own cferam.XXX and inject
-		# it directly into the JFFS2 bootfs inside $img BEFORE touching NAND.
-		platform_save_existing_cferam "$saved_cfe" || {
-			echo "Failed to rescue existing cferam.XXX from NAND; aborting before erase!" >&2
-			return 1
-		}
-		bcm4908img bootfs -i "$img" add "$saved_cfe" "$cferam" || {
-			echo "Failed to inject $cferam into bootfs; aborting before erase!" >&2
-			rm -f "$saved_cfe"
-			return 1
-		}
-		rm -f "$saved_cfe"
-	fi
+	platform_prepare_bootfs_cferam "$img" "$cferam" || return 1
 
 	rm -rf "$dir"
 	mkdir -p "$dir"
@@ -245,7 +256,12 @@ platform_do_upgrade() {
 	# UBI wear-leveling counters, and existing cferam.XXX for cferam-free builds).
 	if bcm4908img bootfs -i "$img" ls 2>/dev/null | grep -q "1-openwrt" &&
 	   [ -n "$(find_mtd_index bootfs)" ] && [ -n "$(find_mtd_index ubi)" ]; then
-		platform_do_upgrade_ubi "$img"
+		platform_do_upgrade_ubi "$img" || {
+			rm -f "$img"
+			exit 1
+		}
+		rm -f "$img"
+		return 0
 	fi
 
 	# Return-to-Stock Zyxel OEM firmware (unified JFFS2) or first OpenWrt install
@@ -254,26 +270,10 @@ platform_do_upgrade() {
 	local is_bcm4908=0
 	if bcm4908img info -i "$img" >/dev/null 2>&1; then
 		is_bcm4908=1
-		if bcm4908img bootfs -i "$img" ls 2>/dev/null | grep -q "^cferam\.000$"; then
-			bcm4908img bootfs -i "$img" mv cferam.000 "$cferam" || {
-				echo "Failed to rename cferam.000 to $cferam" >&2
-				rm -f "$img"
-				exit 1
-			}
-		else
-			local saved_cfe="/tmp/sysupgrade-saved-cferam.bin"
-			platform_save_existing_cferam "$saved_cfe" || {
-				echo "Failed to rescue existing cferam.XXX from NAND; aborting before erase!" >&2
-				rm -f "$img"
-				exit 1
-			}
-			bcm4908img bootfs -i "$img" add "$saved_cfe" "$cferam" || {
-				echo "Failed to inject $cferam into bootfs; aborting before erase!" >&2
-				rm -f "$img" "$saved_cfe"
-				exit 1
-			}
-			rm -f "$saved_cfe"
-		fi
+		platform_prepare_bootfs_cferam "$img" "$cferam" || {
+			rm -f "$img"
+			exit 1
+		}
 	else
 		if ! bcm4908img jffs2mv -i "$img" "cferam.*" "$cferam"; then
 			echo "Failed to update $cferam in OEM JFFS2; aborting before erase!" >&2
@@ -282,10 +282,20 @@ platform_do_upgrade() {
 		fi
 	fi
 
-	local ubi_idx=$(find_mtd_index ubi)
-	[ -n "$ubi_idx" ] && ubidetach -p "/dev/mtd$ubi_idx" 2>/dev/null || true
-	local fw_idx=$(find_mtd_index "$PART_NAME")
-	[ -n "$fw_idx" ] && ubidetach -p "/dev/mtd$fw_idx" 2>/dev/null || true
+	local part mtd_idx
+	for part in ubi "$PART_NAME"; do
+		mtd_idx=$(find_mtd_index "$part")
+		[ -z "$mtd_idx" ] && continue
+		if type nand_detach_ubi >/dev/null 2>&1; then
+			nand_detach_ubi "$part" || {
+				echo "Failed to detach active UBI on $part (mtd$mtd_idx); aborting before erase!" >&2
+				rm -f "$img"
+				exit 1
+			}
+		else
+			ubidetach -p "/dev/mtd$mtd_idx" 2>/dev/null || true
+		fi
+	done
 
 	mtd erase "$PART_NAME" || {
 		echo "Failed to erase $PART_NAME" >&2
@@ -309,13 +319,17 @@ platform_do_upgrade() {
 			exit 1
 		}
 
-		# Clear stale zcfg_config.json* from Zyxel 'data' partition so cross-branch
-		# return-to-stock (e.g. ABLZ <-> ABNY) regenerates a clean default config
-		# instead of hanging zcmd on a mismatched schema.
+		# Refresh TR-098/TR-181 schema maps and trigger zcmd's ROM migration
+		# flag on Zyxel 'data' partition while preserving zcfg_config.json*,
+		# .kernel_nvram.setting, and CA/ so returning users keep their stock
+		# Zyxel credentials, Wi-Fi, and ISP configuration.
 		local dmnt="/tmp/sysupgrade-oem-data"
 		mkdir -p "$dmnt"
 		if mount -t jffs2 "mtd:data" "$dmnt" 2>/dev/null; then
-			rm -f "$dmnt"/zcfg_config.json "$dmnt"/zcfg_config.json.bak
+			rm -f "$dmnt"/zcfg_tr98_map.json \
+				"$dmnt"/zcfg_tr98_map_parmattrlist.json \
+				"$dmnt"/zcfg_tr181_map.json
+			echo 1 > "$dmnt"/firmware_upgrade
 			sync
 			umount "$dmnt" 2>/dev/null
 		fi

@@ -15,14 +15,16 @@ All offsets match [`bcm63138-zyxel-vmg8825-b50b.dts`](../openwrt-overlay/target/
 | `mtd2` | `0x0bc00000` | `187.875 MiB` | `firmware_backup` | Inactive second firmware bank (holds your untouched stock Zyxel OEM firmware after first Web GUI install!). |
 | `mtd3` | `0x177e0000` | `128.125 MiB` | `misc1` | Zyxel auxiliary storage partition (untouched by OpenWrt). |
 | `mtd4` | `0x1f800000` | `1 MiB` | `romfile` | Zyxel factory default config template (untouched by OpenWrt). |
-| `mtd5` | `0x1f900000` | `4 MiB` | `data` | Zyxel runtime JFFS2 partition (`zcfg_config.json`, logs, TR-069). Automatically cleaned on OpenWrt → Stock OEM rollback. |
+| `mtd5` | `0x1f900000` | `4 MiB` | `data` | Zyxel runtime JFFS2 partition (`zcfg_config.json`, schema maps, logs, TR-069). Preserved across OpenWrt → Stock OEM rollback while schema maps are refreshed. |
 | `mtd6` | `0x1fd00000` | `1 MiB` | `rom-d` | Zyxel factory `rom-d` defaults (untouched by OpenWrt). |
 | `mtd7` | `0x1fe00000` | `1 MiB` | `wwan` | Zyxel WWAN/LTE dongle config (untouched by OpenWrt). |
 
+> **Runtime `/proc/mtd` Note:** At runtime, `ofpart_bcm4908` assigns `firmware` vs `firmware_backup` dynamically to the active/inactive bank, and `cfe-bootfs` splits `firmware` into `bootfs` (`8 MiB`) and `ubi` (`179.875 MiB`). This shifts `/proc/mtd` indices dynamically depending on which bank is active (for example, `bootfs`/`ubi` become `mtd2`/`mtd3` when bank 1 is active, or `mtd3`/`mtd4` when bank 2 is active, shifting `misc1`–`wwan` to `mtd5`–`mtd9`). Always target partitions by label (`mtd:<label>`, such as `mtd:bootfs` or `mtd:data`) in scripts and commands rather than hardcoding `/dev/mtdN`.
+
 ### How Broadcom Dual-Bank Boot (`cferam.XXX`) Works
-At power-on, `cferom` (`mtd0`) scans the JFFS2 root directory of **both** `0x00020000` (bank 1) and `0x0bc00000` (bank 2) for `cferam.XXX` (`000`–`999`). It loads `cferam` and `vmlinux.lz` from whichever bank has the **higher** 3-digit suffix (modulo 1000).
-- Our kernel patch `710-mtd-parsers-ofpart-bcm4908-cferam-active-bank.patch` reads the same `cferam.XXX` numbers at boot and automatically maps the active bank to `mtd:firmware` (`bootfs` + `ubi`) and the inactive bank to `mtd:firmware_backup`.
-- On every `sysupgrade` or OEM rollback, `platform.sh` calculates `max(bank1, bank2) + 1`, guaranteeing CFE boots the newly flashed image cleanly.
+At power-on, `cferom` (`mtd0`) scans the JFFS2 root directory of **both** `0x00020000` (bank 1) and `0x0bc00000` (bank 2) for `cferam.XXX` (`000`–`999`). It loads `cferam` and `vmlinux.lz` from whichever bank has the **higher** 3-digit suffix (with `(000, 999)` wraparound).
+- Our kernel patch `710-mtd-parsers-ofpart-bcm4908-cferam-active-bank.patch` reads the same `cferam.XXX` numbers at boot (using the identical `(000, 999)` comparison rule) and automatically maps the active bank to `mtd:firmware` (`bootfs` + `ubi`) and the inactive bank to `mtd:firmware_backup`.
+- On every `sysupgrade` or OEM rollback, `platform.sh` calculates the next sequence number so CFE-ROM is guaranteed to boot the newly flashed image cleanly even across `998`/`999`/`000` boundaries.
 
 ---
 
@@ -36,7 +38,7 @@ vmg8825-diag
 Checks:
 - Kernel version, OpenWrt release, uptime, free RAM
 - Active NAND bank & `cferam.XXX` index, UBIFS `/overlay` free space & wear counters
-- 4-Core Broadcom Runner `[HW_OFFLOAD]` active conntrack flow count
+- 4-Core Broadcom Runner `[HW_OFFLOAD]` active conntrack flow count and `/sys/kernel/debug/bcm63138_rdp/hwnat` counters (`conduit`, `active_flows`/`added`/`deleted`, `rejected_non_sf2`, `rejected_unsupported`, `hw_errors` — added in `v2026.11-r7`)
 - Ethernet DSA switch port link states (`lan1`–`lan4`, `wan`)
 - IRQ affinity (`eth0`, PCIe Wi-Fi) & RPS masks
 - Both Wi-Fi radios (`BCM43664` 5 GHz + `BCM43602` 2.4 GHz): active firmware versions and sources (`linux-firmware` vs local OEM extract)
@@ -60,8 +62,8 @@ python3 scripts/vmg8825_factory_builder.py --inspect firmware.bin
 ### PCIe Devices
 | PCIe Bus | Chip | Band / Specs | Driver | NVRAM File |
 | :--- | :--- | :--- | :--- | :--- |
-| `0000:01:00.0` | Broadcom **BCM43602** (`14e4:aa52`) | 2.4 GHz 3×3:3 802.11n | `brcmfmac` | `brcmfmac43602-pcie.zyxel,vmg8825-b50b.txt` |
-| `0001:01:00.0` | Broadcom **BCM43664** (`14e4:4365`) | 5 GHz 4×4:4 802.11ac Wave 2 | `brcmfmac` (`DHDHDR`) | `brcmfmac4366c-pcie.zyxel,vmg8825-b50b.txt` |
+| `0000:01:00.0` (`pcie0`) | Broadcom **BCM43664** (`14e4:4365`) | 5 GHz 4×4:4 802.11ac Wave 2 | `brcmfmac` (`DHDHDR`) | `brcmfmac4366c-pcie.zyxel,vmg8825-b50b.txt` |
+| `0001:01:00.0` (`pcie1`) | Broadcom **BCM43602** (`14e4:aa52`) | 2.4 GHz 3×3:3 802.11n | `brcmfmac` | `brcmfmac43602-pcie.zyxel,vmg8825-b50b.txt` |
 
 ### Ethernet Switch (`bcm_sf2` DSA)
 | Switch Port | Linux Interface | PHY | Notes |
@@ -98,6 +100,8 @@ Advanced commands (unlocked on VMG8825-B50B `CFE 1.0.38-118.8` / Multiboot 1.3 v
 - `ATIP` — Configure Board/Host IP, switch `Run from flash/host/tftp` (`f` ↔ `h`), set `Default host run file name` to `vmlinux.elf` (built with `vmg8825_factory_builder.py --make-tftp-elf <initramfs.bin> -o vmlinux.elf` at `0x04000000`), or flip `Boot image` (`0`=latest, `1`=previous bank) to boot the untouched backup bank.
 - `ATBP` / `ATWZ` — Inspect/modify board parameters and NVRAM manufacturer data (MAC, Country Code, `EngDbgFlag`, FeatureBit).
 - `ATLD` / `ATRF` / `ATER` / `ATWF` — TFTP download to RAM, read/dump flash, erase NAND blocks, and write RAM to flash.
+
+> **Harmless CFE Boot Messages:** During OpenWrt boot, CFE prints `cfe_fs_fetch_file: file 963138.dtb not found`, `dt_reserved_* not defined`, `Failed to add blparms to DTB`, and `ret:-9`. These messages are normal and harmless: unlike stock Zyxel firmware (which ships a separate `963138.dtb` in `bootfs`), OpenWrt appends its Linux Device Tree directly inside `vmlinux.lz` (`append-dtb`).
 
 ---
 

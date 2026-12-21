@@ -109,7 +109,7 @@ vmg8825-upgrade --no-save
 *(Fork maintainers: run `VMG8825_REPO=youruser/yourrepo vmg8825-upgrade` to pull from your fork.)*
 
 ### Option 2 — LuCI Web Interface
-1. Download `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` from **[Releases](../../releases)** and verify it against `sha256sums`.
+1. Download `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` from **[Releases](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/releases)** and verify it against `sha256sums`.
 2. In LuCI, go to **System → Backup / Flash Firmware → Flash new firmware image**.
 3. Upload the `.bin`, leave *"Keep settings"* checked, and click **Continue**.
 
