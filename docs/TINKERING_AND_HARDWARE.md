@@ -15,7 +15,7 @@ All offsets match [`bcm63138-zyxel-vmg8825-b50b.dts`](../openwrt-overlay/target/
 | `mtd2` | `0x0bc00000` | `187.875 MiB` | `firmware_backup` | Inactive second firmware bank (holds your untouched stock Zyxel OEM firmware after first Web GUI install!). |
 | `mtd3` | `0x177e0000` | `128.125 MiB` | `misc1` | Zyxel auxiliary storage partition (untouched by OpenWrt). |
 | `mtd4` | `0x1f800000` | `1 MiB` | `romfile` | Zyxel factory default config template (untouched by OpenWrt). |
-| `mtd5` | `0x1f900000` | `4 MiB` | `data` | Zyxel runtime JFFS2 partition (`zcfg_config.json`, schema maps, logs, TR-069). Preserved across OpenWrt → Stock OEM rollback while schema maps are refreshed. |
+| `mtd5` | `0x1f900000` | `4 MiB` | `data` | Zyxel runtime JFFS2 partition (`zcfg_config.json*`, TR-098/TR-181 maps, logs, TR-069, `.kernel_nvram.setting`, `CA/`). Left untouched across OpenWrt operation and OpenWrt → Stock OEM rollback. |
 | `mtd6` | `0x1fd00000` | `1 MiB` | `rom-d` | Zyxel factory `rom-d` defaults (untouched by OpenWrt). |
 | `mtd7` | `0x1fe00000` | `1 MiB` | `wwan` | Zyxel WWAN/LTE dongle config (untouched by OpenWrt). |
 

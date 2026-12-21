@@ -318,22 +318,9 @@ platform_do_upgrade() {
 			rm -f "$img"
 			exit 1
 		}
-
-		# Refresh TR-098/TR-181 schema maps and trigger zcmd's ROM migration
-		# flag on Zyxel 'data' partition while preserving zcfg_config.json*,
-		# .kernel_nvram.setting, and CA/ so returning users keep their stock
-		# Zyxel credentials, Wi-Fi, and ISP configuration.
-		local dmnt="/tmp/sysupgrade-oem-data"
-		mkdir -p "$dmnt"
-		if mount -t jffs2 "mtd:data" "$dmnt" 2>/dev/null; then
-			rm -f "$dmnt"/zcfg_tr98_map.json \
-				"$dmnt"/zcfg_tr98_map_parmattrlist.json \
-				"$dmnt"/zcfg_tr181_map.json
-			echo 1 > "$dmnt"/firmware_upgrade
-			sync
-			umount "$dmnt" 2>/dev/null
-		fi
-		rm -rf "$dmnt"
+		# Leave Zyxel's 'data' partition (mtd:data) untouched so existing
+		# zcfg_config.json*, TR-069/TR-098/TR-181 files, .kernel_nvram.setting,
+		# and CA/ certificates stay intact across return-to-stock.
 	fi
 	rm -f "$img"
 }
