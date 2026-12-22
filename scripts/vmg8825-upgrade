@@ -100,7 +100,28 @@ echo "  SHA-256 OK: $ACTUAL"
 
 echo "[4/4] Preparing sysupgrade..."
 if [ "$NO_SAVE" = "0" ] && [ -f /etc/apk/world ] && [ -f /rom/etc/apk/world ]; then
-	grep -vxFf /rom/etc/apk/world /etc/apk/world > /etc/config/vmg8825-user-packages.list 2>/dev/null || true
+	{ cat /rom/etc/apk/world; printf '\n__VMG8825_WORLD_SEP__\n'; cat /etc/apk/world; } | awk '
+		function pkgname(line) {
+			sub(/^[ \t]+/, "", line)
+			sub(/[ \t]+$/, "", line)
+			if (line == "" || line ~ /^[#!]/) return ""
+			sub(/[=><~@].*/, "", line)
+			return line
+		}
+		$0 == "__VMG8825_WORLD_SEP__" { in_user = 1; next }
+		!in_user {
+			p = pkgname($0)
+			if (p != "") base[p] = 1
+			next
+		}
+		{
+			p = pkgname($0)
+			if (p != "" && !(p in base) && !(p in seen)) {
+				seen[p] = 1
+				print p
+			}
+		}
+	' > /etc/config/vmg8825-user-packages.list 2>/dev/null || true
 	if [ -s /etc/config/vmg8825-user-packages.list ]; then
 		echo ""
 		echo "NOTE: Like all OpenWrt sysupgrades, extra packages installed via apk will be"

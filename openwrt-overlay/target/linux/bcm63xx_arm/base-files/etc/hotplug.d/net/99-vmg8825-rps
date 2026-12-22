@@ -2,15 +2,102 @@
 
 [ "$ACTION" = "add" ] || [ "$ACTION" = "move" ] || exit 0
 
+vmg8825_apply_uci_txpower() {
+	_vmg_dev="$1"
+	_vmg_sys_dev=$(readlink -f "/sys/class/net/$_vmg_dev/phy80211/device" 2>/dev/null)
+	_vmg_phy_link=$(readlink -f "/sys/class/net/$_vmg_dev/phy80211" 2>/dev/null)
+	_vmg_phy_name="${_vmg_phy_link##*/}"
+	_vmg_phy_mac=$([ -r "/sys/class/net/$_vmg_dev/phy80211/macaddress" ] && tr 'A-Z' 'a-z' < "/sys/class/net/$_vmg_dev/phy80211/macaddress" 2>/dev/null)
+
+	_vmg_found_radio=0
+	_vmg_found_txp=""
+
+	_vmg_match_radio() {
+		_vmg_cfg="$1"
+		[ "$_vmg_found_radio" = "1" ] && return 0
+
+		_vmg_rdis=""
+		_vmg_rpath=""
+		_vmg_rphy=""
+		_vmg_rmac=""
+		_vmg_rtxp=""
+		config_get _vmg_rdis "$_vmg_cfg" disabled
+		[ "$_vmg_rdis" = "1" ] && return 0
+
+		config_get _vmg_rpath "$_vmg_cfg" path
+		config_get _vmg_rphy "$_vmg_cfg" phy
+		config_get _vmg_rmac "$_vmg_cfg" macaddr
+		config_get _vmg_rtxp "$_vmg_cfg" txpower
+
+		_vmg_matched=0
+		if [ -n "$_vmg_rpath" ] && [ -n "$_vmg_sys_dev" ]; then
+			_vmg_rpath="${_vmg_rpath%%+*}"
+			_vmg_rpath="${_vmg_rpath%/}"
+			case "$_vmg_sys_dev" in
+			"$_vmg_rpath"|*/"$_vmg_rpath") _vmg_matched=1 ;;
+			esac
+		fi
+		if [ "$_vmg_matched" = "0" ] && [ -n "$_vmg_rphy" ] && [ -n "$_vmg_phy_name" ]; then
+			[ "$_vmg_rphy" = "$_vmg_phy_name" ] && _vmg_matched=1
+		fi
+		if [ "$_vmg_matched" = "0" ] && [ -n "$_vmg_rmac" ] && [ -n "$_vmg_phy_mac" ]; then
+			_vmg_rmac=$(printf '%s' "$_vmg_rmac" | tr 'A-Z' 'a-z')
+			[ "$_vmg_rmac" = "$_vmg_phy_mac" ] && _vmg_matched=1
+		fi
+
+		if [ "$_vmg_matched" = "1" ]; then
+			_vmg_found_radio=1
+			_vmg_found_txp="$_vmg_rtxp"
+		fi
+	}
+
+	type config_load >/dev/null 2>&1 || . /lib/functions.sh
+	config_load wireless
+	config_foreach _vmg_match_radio wifi-device
+
+	[ "$_vmg_found_radio" = "1" ] || return 0
+
+	case "$_vmg_found_txp" in
+	""|auto|driver)
+		iw dev "$_vmg_dev" set txpower auto >/dev/null 2>&1
+		;;
+	*[!0-9]*)
+		;;
+	*)
+		_vmg_mbm=$(awk -v d="$_vmg_found_txp" 'BEGIN{printf "%d", d * 100}')
+		iw dev "$_vmg_dev" set txpower fixed "$_vmg_mbm" >/dev/null 2>&1
+		;;
+	esac
+}
+
 case "$INTERFACE" in
 eth0)
 	[ -w /sys/class/net/eth0/queues/rx-0/rps_cpus ] && echo 1 > /sys/class/net/eth0/queues/rx-0/rps_cpus
 	ETH_IRQ=$(awk -F: '/eth0/{gsub(/ /,"",$1); print $1; exit}' /proc/interrupts)
 	[ -n "$ETH_IRQ" ] && [ -w "/proc/irq/$ETH_IRQ/smp_affinity" ] && echo 2 > "/proc/irq/$ETH_IRQ/smp_affinity"
 	;;
-phy*-ap*|wlan*)
+phy*-ap*|phy*-sta*|wlan*)
 	[ -w "/sys/class/net/$INTERFACE/queues/rx-0/rps_cpus" ] && echo 3 > "/sys/class/net/$INTERFACE/queues/rx-0/rps_cpus"
-	(sleep 5; iw dev "$INTERFACE" set txpower fixed 2000 >/dev/null 2>&1; [ -w "/sys/class/net/$INTERFACE/queues/rx-0/rps_cpus" ] && echo 3 > "/sys/class/net/$INTERFACE/queues/rx-0/rps_cpus"; [ -w /sys/class/net/eth0/queues/rx-0/rps_cpus ] && echo 1 > /sys/class/net/eth0/queues/rx-0/rps_cpus; fw4 reload >/dev/null 2>&1) &
+	TOK_FILE="/tmp/.vmg8825-fw4-reload.tok"
+	FW4_TOK=$(cat /proc/sys/kernel/random/uuid 2>/dev/null)
+	if [ -z "$FW4_TOK" ]; then
+		read -r _vmg_up _ < /proc/uptime 2>/dev/null || _vmg_up=""
+		FW4_TOK="${_vmg_up}-$(sh -c 'echo $$')"
+	fi
+	TOK_TMP="${TOK_FILE}.tmp.$(sh -c 'echo $$')"
+	if printf '%s\n' "$FW4_TOK" > "$TOK_TMP" 2>/dev/null; then
+		mv -f "$TOK_TMP" "$TOK_FILE" 2>/dev/null || rm -f "$TOK_TMP"
+	fi
+	(
+		sleep 5
+		if [ -d "/sys/class/net/$INTERFACE" ]; then
+			vmg8825_apply_uci_txpower "$INTERFACE"
+			[ -w "/sys/class/net/$INTERFACE/queues/rx-0/rps_cpus" ] && echo 3 > "/sys/class/net/$INTERFACE/queues/rx-0/rps_cpus"
+		fi
+		[ -w /sys/class/net/eth0/queues/rx-0/rps_cpus ] && echo 1 > /sys/class/net/eth0/queues/rx-0/rps_cpus
+		CUR_TOK=$(cat "$TOK_FILE" 2>/dev/null)
+		[ -n "$FW4_TOK" ] && [ "$CUR_TOK" = "$FW4_TOK" ] && fw4 reload >/dev/null 2>&1
+	) </dev/null >/dev/null 2>&1 &
 	;;
 esac
 
