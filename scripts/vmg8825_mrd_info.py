@@ -34,8 +34,8 @@ def inspect_cferom(path: str):
 
     nvram_ver = struct.unpack_from("<I", data, nvram_off)[0]
     board_id = read_cstr(data, nvram_off + 0x104, 16)
-    voice_board_id = read_cstr(data, nvram_off + 0x114, 16)
-    mac_count = struct.unpack_from("<I", data, nvram_off + 0x124)[0]
+    mac_count = struct.unpack_from("<I", data, nvram_off + 0x11C)[0]
+    voice_board_id = read_cstr(data, nvram_off + 0x278, 16)
 
     print("Broadcom CFE NVRAM:")
     print(f"  NVRAM version  : {nvram_ver}")
@@ -45,10 +45,10 @@ def inspect_cferom(path: str):
     if 0 < mac_count <= 256:
         print(f"  MAC Count      : {mac_count}")
 
-    # Zyxel MRD block starts at VendorName ("Zyxel ...", 32B) + ProductName (32B) + ModelID (4 nibble bytes)
+    # Zyxel MRD block sits in the second 64 KiB block after CFE NVRAM (~0x10800..0x20000)
     mrd_off = -1
     for vendor_marker in (b"Zyxel", b"ZyXEL"):
-        pos = data.find(vendor_marker, 0x10000)
+        pos = data.find(vendor_marker, nvram_off + 0x300)
         if pos != -1:
             mrd_off = pos
             break

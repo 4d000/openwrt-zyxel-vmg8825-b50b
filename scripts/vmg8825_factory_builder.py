@@ -612,7 +612,9 @@ def main():
             fw_version, model_id = "V5.17(ABNY.9)C0", "454A"
         else:
             fw_version, model_id = oem_info["fw_version"], oem_info["model_id"]
-        print(f"[1/4] OEM header: product={product} fw_version={fw_version} model_id={model_id} crc_ok={oem_info['crc_ok']}")
+        print(f"[1/4] OEM header: product={product} fw_version={fw_version} model_id={model_id} crc_ok={oem_info['crc_ok']} hdr_sum_ok={oem_info.get('hdr_sum_ok')}")
+        if not oem_info["crc_ok"] or not oem_info.get("hdr_sum_ok", True):
+            sys.exit(f"ERROR: {args.oem} failed CRC32/header checksum verification (corrupt download?).")
 
         oem_files = extract_jffs2_files(oem_data)
         cferam_names = sorted(k for k in oem_files if re.fullmatch(r"cferam\.\d{3}", k))
@@ -644,6 +646,8 @@ def main():
     # Extract OpenWrt vmlinux.lz + UBI rootfs
     owrt_data = open(args.openwrt, "rb").read()
     owrt_info = parse_vzytoken(owrt_data)
+    if owrt_info.get("trailer_len") and not owrt_info.get("crc_ok", True):
+        sys.exit(f"ERROR: {args.openwrt} failed trailer CRC32 verification (corrupt download?).")
     owrt_payload = owrt_data[: len(owrt_data) - owrt_info["trailer_len"]] if owrt_info["trailer_len"] else owrt_data
     owrt_files = extract_jffs2_files(owrt_payload)
     if "vmlinux.lz" not in owrt_files:

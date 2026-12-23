@@ -16,7 +16,7 @@ define Build/bcm63138-bootfs
 	python3 -c 'import struct, sys; d=open(sys.argv[1],"rb").read(); open(sys.argv[2],"wb").write(struct.pack("<III8s",0xc0008000,0xc0008000,len(d),b"BRCM\x00\x00\x00\x00")+d)' \
 		$@-bootfs/vmlinux.lz.raw $@-bootfs/vmlinux.lz
 	rm -f $@-bootfs/vmlinux.lz.raw
-	$(STAGING_DIR_HOST)/bin/mkfs.jffs2 --pad=0x800000 --little-endian --squash-uids \
+	$(STAGING_DIR_HOST)/bin/mkfs.jffs2 -p --little-endian --squash-uids \
 		-v -e 128KiB -o $@-bootfs.jffs2 -d $@-bootfs -m none -n
 	rm -fr $@-bootfs
 endef

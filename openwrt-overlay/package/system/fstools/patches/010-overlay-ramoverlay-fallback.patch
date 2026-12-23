@@ -1,0 +1,15 @@
+--- a/libfstools/overlay.c
++++ b/libfstools/overlay.c
+@@ -453,8 +453,10 @@ int mount_overlay(struct volume *v)
+ 	}
+ 
+ 	err = overlay_mount_fs(v, overlay_mp);
+-	if (err)
+-		return err;
++	if (err) {
++		ULOG_ERR("failed to mount %s overlay (%d) - fallback to ramoverlay\n", v->blk, err);
++		return ramoverlay();
++	}
+ 
+ 	/*
+ 	 * Check for extroot config in overlay (rootfs_data) and if present then

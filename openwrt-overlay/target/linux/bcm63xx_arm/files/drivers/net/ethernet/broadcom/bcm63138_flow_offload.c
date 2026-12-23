@@ -855,11 +855,17 @@ static int bcm63138_flow_offload_block_cb(enum tc_setup_type type,
 	return err;
 }
 
+static int bcm63138_indr_noop_block_cb(enum tc_setup_type type,
+				       void *type_data, void *cb_priv)
+{
+	return -EOPNOTSUPP;
+}
+
 int bcm63138_flow_offload_setup_tc(struct bcm63138_flow_offload *offload,
 				   enum tc_setup_type type, void *type_data)
 {
 	struct flow_block_offload *f = type_data;
-	struct flow_block_cb *block_cb;
+	struct flow_block_cb *block_cb, *pos;
 
 	if (!offload || type != TC_SETUP_FT)
 		return -EOPNOTSUPP;
@@ -882,6 +888,17 @@ int bcm63138_flow_offload_setup_tc(struct bcm63138_flow_offload *offload,
 					       offload, offload, NULL);
 		if (IS_ERR(block_cb))
 			return PTR_ERR(block_cb);
+
+		/*
+		 * Demote any active indirect callback before binding the
+		 * primary DSA offload callback so only one active handler runs.
+		 */
+		list_for_each_entry(pos, &f->block->cb_list, list) {
+			if (pos->cb == bcm63138_flow_offload_block_cb &&
+			    pos->cb_priv == offload &&
+			    pos->cb_ident != offload)
+				pos->cb = bcm63138_indr_noop_block_cb;
+		}
 
 		flow_block_cb_incref(block_cb);
 		flow_block_cb_add(block_cb, f);
@@ -916,12 +933,6 @@ int bcm63138_flow_offload_setup_tc(struct bcm63138_flow_offload *offload,
  * or routed alongside Starfighter 2 ports. Non-SF2 flows return -EOPNOTSUPP at
  * rule-install time and remain on nf_flow_table's software XMIT_DIRECT path.
  */
-static int bcm63138_indr_noop_block_cb(enum tc_setup_type type,
-				       void *type_data, void *cb_priv)
-{
-	return -EOPNOTSUPP;
-}
-
 static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 				     struct Qdisc *sch, void *cb_priv,
 				     enum tc_setup_type type, void *type_data,
@@ -940,7 +951,7 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 	if (f->binder_type != FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS)
 		return -EOPNOTSUPP;
 
-	f->driver_block_list = &offload->block_cb_list;
+	f->driver_block_list = NULL;
 
 	switch (f->command) {
 	case FLOW_BLOCK_BIND:
@@ -959,11 +970,9 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 		if (IS_ERR(block_cb))
 			return PTR_ERR(block_cb);
 
+		INIT_LIST_HEAD(&block_cb->driver_list);
 		flow_block_cb_incref(block_cb);
 		flow_block_cb_add(block_cb, f);
-		spin_lock(&offload->block_cb_lock);
-		list_add_tail(&block_cb->driver_list, &offload->block_cb_list);
-		spin_unlock(&offload->block_cb_lock);
 		return 0;
 
 	case FLOW_BLOCK_UNBIND:
@@ -982,16 +991,22 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 				(block_cb->cb == bcm63138_flow_offload_block_cb);
 
 			flow_indr_block_cb_remove(block_cb, f);
-			spin_lock(&offload->block_cb_lock);
-			list_del(&block_cb->driver_list);
-			spin_unlock(&offload->block_cb_lock);
 
 			if (removed_active) {
 				list_for_each_entry(pos, &f->block->cb_list, list) {
-					if (pos->cb == bcm63138_indr_noop_block_cb &&
+					if (pos->cb == bcm63138_flow_offload_block_cb &&
 					    pos->cb_priv == offload) {
-						pos->cb = bcm63138_flow_offload_block_cb;
+						has_active = true;
 						break;
+					}
+				}
+				if (!has_active) {
+					list_for_each_entry(pos, &f->block->cb_list, list) {
+						if (pos->cb == bcm63138_indr_noop_block_cb &&
+						    pos->cb_priv == offload) {
+							pos->cb = bcm63138_flow_offload_block_cb;
+							break;
+						}
 					}
 				}
 			}

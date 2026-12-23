@@ -6,7 +6,7 @@
 
 DISTFEEDS="/etc/apk/repositories.d/distfeeds.list"
 if [ -f "$DISTFEEDS" ]; then
-	sed -i 's|https://downloads.openwrt.org/snapshots/targets/bcm63xx_arm/generic/packages/packages.adb|https://4d000.github.io/openwrt-zyxel-vmg8825-b50b/targets/bcm63xx_arm/generic/packages/packages.adb|g' "$DISTFEEDS"
+	sed -i -E 's|https://downloads\.openwrt\.org/(snapshots\|releases/[^/]+)/targets/bcm63xx_arm/generic/packages/packages\.adb|https://4d000.github.io/openwrt-zyxel-vmg8825-b50b/targets/bcm63xx_arm/generic/packages/packages.adb|g' "$DISTFEEDS"
 fi
 
 exit 0

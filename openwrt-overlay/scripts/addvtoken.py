@@ -74,7 +74,7 @@ def build_zyxel_vtoken(
             f"{fmt}I", img_crc
         ) + struct.pack(
             f"{fmt}4I",
-            0x00005732,
+            version,
             chip_val,
             flash_val,
             flags,

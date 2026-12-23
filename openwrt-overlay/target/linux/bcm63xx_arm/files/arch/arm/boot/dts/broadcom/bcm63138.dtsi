@@ -93,13 +93,14 @@
 			cache-size = <524288>;
 			cache-sets = <1024>;
 			cache-line-size = <32>;
-			prefetch-data = <1>;
+			arm,full-line-zero-disable;
+			arm,shared-override;
+			prefetch-data = <0>;
 			prefetch-instr = <1>;
-			arm,double-linefill = <1>;
-			arm,double-linefill-incr = <1>;
+			arm,double-linefill = <0>;
+			arm,double-linefill-incr = <0>;
 			arm,double-linefill-wrap = <1>;
-			arm,prefetch-drop = <1>;
-			arm,prefetch-offset = <7>;
+			arm,prefetch-drop = <0>;
 			interrupts = <GIC_PPI 0 IRQ_TYPE_LEVEL_HIGH>;
 		};
 

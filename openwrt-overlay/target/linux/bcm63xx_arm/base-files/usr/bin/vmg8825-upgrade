@@ -14,6 +14,7 @@ set -eu
 REPO="${VMG8825_REPO:-4d000/openwrt-zyxel-vmg8825-b50b}"
 API_URL="https://api.github.com/repos/${REPO}/releases/latest"
 IMG_NAME="openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin"
+PKG_LIST="/etc/vmg8825-user-packages.list"
 TMP_DIR="/tmp/vmg8825-upgrade"
 CHECK_ONLY=0
 NO_SAVE=0
@@ -41,11 +42,13 @@ EOF
 	esac
 done
 
+cleanup() {
+	rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
 get_asset_api_url() {
-	tr '{' '\n' < "$TMP_DIR/release.json" \
-		| grep "\"name\":\"$1\"" \
-		| sed -n 's/.*"url":"\([^"]*\)".*/\1/p' \
-		| head -n 1
+	jsonfilter -i "$TMP_DIR/release.json" -e "@.assets[@.name='$1'].url" 2>/dev/null | head -n 1
 }
 
 rm -rf "$TMP_DIR"
@@ -57,7 +60,7 @@ if ! uclient-fetch -q -O "$TMP_DIR/release.json" "$API_URL"; then
 	exit 1
 fi
 
-TAG=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP_DIR/release.json" | head -n 1)
+TAG=$(jsonfilter -i "$TMP_DIR/release.json" -e "@.tag_name" 2>/dev/null | head -n 1)
 if [ -z "$TAG" ]; then
 	echo "ERROR: Could not parse release tag from GitHub API response." >&2
 	exit 1
@@ -70,7 +73,6 @@ if [ -f /etc/openwrt_release ]; then
 fi
 
 if [ "$CHECK_ONLY" = "1" ]; then
-	rm -rf "$TMP_DIR"
 	exit 0
 fi
 
@@ -78,7 +80,6 @@ SHA_URL=$(get_asset_api_url "sha256sums")
 IMG_URL=$(get_asset_api_url "${IMG_NAME}")
 if [ -z "$SHA_URL" ] || [ -z "$IMG_URL" ]; then
 	echo "ERROR: Could not locate release assets (sha256sums / ${IMG_NAME}) in release ${TAG}." >&2
-	rm -rf "$TMP_DIR"
 	exit 1
 fi
 
@@ -87,18 +88,18 @@ uclient-fetch --header="Accept: application/octet-stream" -O "$TMP_DIR/sha256sum
 uclient-fetch --header="Accept: application/octet-stream" -O "$TMP_DIR/${IMG_NAME}" "$IMG_URL"
 
 echo "[3/4] Verifying SHA-256 checksum ..."
-EXPECTED=$(grep "${IMG_NAME}" "$TMP_DIR/sha256sums" | awk '{print $1}' | head -n 1)
+EXPECTED=$(awk -v img="$IMG_NAME" '$2 == img || $2 == ("*" img) {print $1; exit}' "$TMP_DIR/sha256sums")
 ACTUAL=$(sha256sum "$TMP_DIR/${IMG_NAME}" | awk '{print $1}')
 if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
 	echo "ERROR: SHA-256 mismatch!" >&2
 	echo "  Expected: ${EXPECTED:-<missing>}" >&2
 	echo "  Actual  : ${ACTUAL}" >&2
-	rm -rf "$TMP_DIR"
 	exit 1
 fi
 echo "  SHA-256 OK: $ACTUAL"
 
 echo "[4/4] Preparing sysupgrade..."
+rm -f /etc/config/vmg8825-user-packages.list
 if [ "$NO_SAVE" = "0" ] && [ -f /etc/apk/world ] && [ -f /rom/etc/apk/world ]; then
 	{ cat /rom/etc/apk/world; printf '\n__VMG8825_WORLD_SEP__\n'; cat /etc/apk/world; } | awk '
 		function pkgname(line) {
@@ -121,23 +122,28 @@ if [ "$NO_SAVE" = "0" ] && [ -f /etc/apk/world ] && [ -f /rom/etc/apk/world ]; t
 				print p
 			}
 		}
-	' > /etc/config/vmg8825-user-packages.list 2>/dev/null || true
-	if [ -s /etc/config/vmg8825-user-packages.list ]; then
+	' > "${PKG_LIST}.tmp" 2>/dev/null || true
+	if [ -s "${PKG_LIST}.tmp" ]; then
+		mv -f "${PKG_LIST}.tmp" "$PKG_LIST"
+		grep -qxF "$PKG_LIST" /etc/sysupgrade.conf 2>/dev/null || printf '%s\n' "$PKG_LIST" >> /etc/sysupgrade.conf
 		echo ""
 		echo "NOTE: Like all OpenWrt sysupgrades, extra packages installed via apk will be"
 		echo "      cleared and must be reinstalled after reboot (your /etc/config/* files"
 		echo "      and paths in /etc/sysupgrade.conf are preserved)."
-		echo "      Saved your extra package list to: /etc/config/vmg8825-user-packages.list"
+		echo "      Saved your extra package list to: $PKG_LIST"
 		echo "      After reboot, reinstall them with:"
-		echo "        apk update && xargs apk add < /etc/config/vmg8825-user-packages.list"
+		echo "        apk update && xargs apk add < $PKG_LIST"
 		echo ""
 		sleep 3
+	else
+		rm -f "${PKG_LIST}.tmp" "$PKG_LIST"
 	fi
 fi
 
 echo "Starting sysupgrade (router will reboot automatically)..."
+trap - EXIT
 if [ "$NO_SAVE" = "1" ]; then
-	exec sysupgrade -n "$TMP_DIR/${IMG_NAME}"
+	sysupgrade -n "$TMP_DIR/${IMG_NAME}" || { rm -rf "$TMP_DIR"; exit 1; }
 else
-	exec sysupgrade "$TMP_DIR/${IMG_NAME}"
+	sysupgrade "$TMP_DIR/${IMG_NAME}" || { rm -rf "$TMP_DIR"; exit 1; }
 fi

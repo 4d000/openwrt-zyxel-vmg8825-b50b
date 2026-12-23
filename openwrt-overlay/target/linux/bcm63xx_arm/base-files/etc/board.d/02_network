@@ -10,10 +10,13 @@ case "$board" in
 zyxel,vmg8825-b50b)
 	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3 lan4" "wan"
 	mac=$(mtd_get_mac_binary cferom 0x106a0)
-	if [ -n "$mac" ]; then
+	case "$mac" in
+	""|"00:00:00:00:00:00"|"ff:ff:ff:ff:ff:ff") ;;
+	*)
 		ucidef_set_interface_macaddr "lan" "$mac"
 		ucidef_set_interface_macaddr "wan" "$(macaddr_add "$mac" 3)"
-	fi
+		;;
+	esac
 	;;
 *)
 	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3 lan4" "wan"

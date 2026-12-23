@@ -63,11 +63,10 @@ apk add kmod-fs-ext4 block-mount htop
 4. Click **Save**, then click **Update lists**.
 
 ### Preserving Your Feed Across Firmware Upgrades
-OpenWrt's `sysupgrade` automatically backs up `/etc/apk/repositories.d/` and `/etc/apk/keys/` if listed in `/etc/sysupgrade.conf`. To make sure your custom feed and key survive every firmware upgrade automatically, add them once:
+OpenWrt's `sysupgrade` automatically preserves `/etc/apk/keys/vmg8825-kmod.pem` and `/etc/apk/repositories.d/customfeeds.list` if listed in `/etc/sysupgrade.conf` (and new firmware releases ship their own updated `distfeeds.list` automatically — do **not** add `distfeeds.list` to `/etc/sysupgrade.conf`, or an old release's feed URLs will overwrite the new firmware's feeds):
 ```sh
 grep -qxF "/etc/apk/keys/vmg8825-kmod.pem" /etc/sysupgrade.conf || echo "/etc/apk/keys/vmg8825-kmod.pem" >> /etc/sysupgrade.conf
 grep -qxF "/etc/apk/repositories.d/customfeeds.list" /etc/sysupgrade.conf || echo "/etc/apk/repositories.d/customfeeds.list" >> /etc/sysupgrade.conf
-grep -qxF "/etc/apk/repositories.d/distfeeds.list" /etc/sysupgrade.conf || echo "/etc/apk/repositories.d/distfeeds.list" >> /etc/sysupgrade.conf
 ```
 
 ---

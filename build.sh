@@ -37,10 +37,10 @@ EOF
 
 while [ $# -gt 0 ]; do
 	case "$1" in
-		--dir) BUILD_DIR="$2"; shift 2 ;;
-		--jobs) JOBS="$2"; shift 2 ;;
+		--dir) [ $# -ge 2 ] || { echo "Missing argument for $1" >&2; exit 1; }; BUILD_DIR="$2"; shift 2 ;;
+		--jobs) [ $# -ge 2 ] || { echo "Missing argument for $1" >&2; exit 1; }; JOBS="$2"; shift 2 ;;
 		--all-kmods) ALL_KMODS=1; shift ;;
-		--cferam) CFERAM_PATH="$2"; shift 2 ;;
+		--cferam) [ $# -ge 2 ] || { echo "Missing argument for $1" >&2; exit 1; }; CFERAM_PATH="$2"; shift 2 ;;
 		-h|--help) usage ;;
 		*) echo "Unknown option: $1" >&2; exit 1 ;;
 	esac

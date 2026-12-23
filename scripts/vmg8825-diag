@@ -53,7 +53,7 @@ done
 
 echo ""
 echo "--- IRQ Affinity & RPS Pipeline ---"
-for dev in eth0 phy0-ap0 phy1-ap0; do
+for dev in eth0 $(ls /sys/class/net/ 2>/dev/null | grep -E '^(phy[0-9]+-(ap|sta|mesh|ibss)|wlan)'); do
 	if [ -r "/sys/class/net/$dev/queues/rx-0/rps_cpus" ]; then
 		echo "  $dev rps_cpus=$(cat "/sys/class/net/$dev/queues/rx-0/rps_cpus")"
 	fi

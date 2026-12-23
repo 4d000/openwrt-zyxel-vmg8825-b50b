@@ -1,5 +1,6 @@
---- a/drivers/phy/broadcom/phy-brcm-usb.c
-+++ b/drivers/phy/broadcom/phy-brcm-usb.c
+diff -ruN /tmp/p706_orig/drivers/phy/broadcom/phy-brcm-usb.c /tmp/p706/drivers/phy/broadcom/phy-brcm-usb.c
+--- a/drivers/phy/broadcom/phy-brcm-usb.c	2026-12-23 17:10:40.812158905 +0100
++++ b/drivers/phy/broadcom/phy-brcm-usb.c	2026-12-23 17:10:40.814706854 +0100
 @@ -293,6 +293,15 @@
  	},
  };
@@ -27,8 +28,9 @@
  		.compatible = "brcm,bcm4908-usb-phy",
  		.data = &chip_info_4908,
  	},
---- a/drivers/phy/broadcom/phy-brcm-usb-init.c
-+++ b/drivers/phy/broadcom/phy-brcm-usb-init.c
+diff -ruN /tmp/p706_orig/drivers/phy/broadcom/phy-brcm-usb-init.c /tmp/p706/drivers/phy/broadcom/phy-brcm-usb-init.c
+--- a/drivers/phy/broadcom/phy-brcm-usb-init.c	2026-12-23 17:10:40.812227012 +0100
++++ b/drivers/phy/broadcom/phy-brcm-usb-init.c	2026-12-23 17:10:40.834288467 +0100
 @@ -85,6 +85,7 @@
  enum brcm_family_type {
  	BRCM_FAMILY_3390A0,
@@ -45,7 +47,7 @@
  	USB_BRCM_FAMILY(7250B0),
  	USB_BRCM_FAMILY(7271A0),
  	USB_BRCM_FAMILY(7364A0),
-@@ -224,6 +226,13 @@
+@@ -224,6 +226,14 @@
  		[USB_CTRL_USB_PM_USB_PWRDN_SELECTOR] =
  			USB_CTRL_USB_PM_USB_PWRDN_MASK,
  	},
@@ -55,11 +57,12 @@
 +			USB_CTRL_USB_PM_XHC_SOFT_RESETB_VAR_MASK,
 +		[USB_CTRL_USB_PM_USB_PWRDN_SELECTOR] =
 +			USB_CTRL_USB_PM_USB_PWRDN_MASK,
++			[USB_CTRL_SETUP_ENDIAN_SELECTOR] = ENDIAN_SETTINGS,
 +	},
  	/* 7250b0 */
  	[BRCM_FAMILY_7250B0] = {
  		[USB_CTRL_SETUP_SCB1_EN_SELECTOR] =
-@@ -607,6 +616,7 @@
+@@ -607,6 +617,7 @@
  	switch (params->selected_family) {
  	case BRCM_FAMILY_3390A0:
  	case BRCM_FAMILY_4908:
@@ -67,7 +70,7 @@
  	case BRCM_FAMILY_7250B0:
  	case BRCM_FAMILY_7366C0:
  	case BRCM_FAMILY_74371A0:
-@@ -1059,6 +1069,18 @@
+@@ -1059,6 +1070,18 @@
  	.set_dual_select = usb_set_dual_select,
  };
  
@@ -86,8 +89,9 @@
  void brcm_usb_dvr_init_4908(struct brcm_usb_init_params *params)
  {
  	int fam;
---- a/drivers/phy/broadcom/phy-brcm-usb-init.h
-+++ b/drivers/phy/broadcom/phy-brcm-usb-init.h
+diff -ruN /tmp/p706_orig/drivers/phy/broadcom/phy-brcm-usb-init.h /tmp/p706/drivers/phy/broadcom/phy-brcm-usb-init.h
+--- a/drivers/phy/broadcom/phy-brcm-usb-init.h	2026-12-23 17:10:40.812303051 +0100
++++ b/drivers/phy/broadcom/phy-brcm-usb-init.h	2026-12-23 17:10:40.815271772 +0100
 @@ -73,6 +73,7 @@
  };
  

@@ -37,14 +37,14 @@ vmg8825-diag
 ```
 Checks:
 - Kernel version, OpenWrt release, uptime, free RAM
-- Active NAND bank & `cferam.XXX` index, UBIFS `/overlay` free space & wear counters
+- Active NAND bank & `cferam.XXX` index, `/proc/mtd` layout, and `/overlay` free space (run `ubinfo -a` for detailed UBI PEB/erase-counter info)
 - 4-Core Broadcom Runner `[HW_OFFLOAD]` active conntrack flow count and `/sys/kernel/debug/bcm63138_rdp/hwnat` counters (`conduit`, `active_flows`/`added`/`deleted`, `rejected_non_sf2`, `rejected_unsupported`, `hw_errors` — added in `v2026.11-r7`)
 - Ethernet DSA switch port link states (`lan1`–`lan4`, `wan`)
 - IRQ affinity (`eth0`, PCIe Wi-Fi) & RPS masks
 - Both Wi-Fi radios (`BCM43664` 5 GHz + `BCM43602` 2.4 GHz): active firmware versions and sources (`linux-firmware` vs local OEM extract)
 
 ### B. Local Hardware / MRD Backup Inspector (`vmg8825_mrd_info.py`)
-Run on your PC against your **own** `mtd0_cferom.bin` backup or any Zyxel `.bin` firmware to inspect hardware board identity (Model ID `4543` vs `454A`, Board ID, MAC count, flash layout) without exposing secrets:
+Run on your PC against your **own** `mtd0_cferom.bin` backup to inspect hardware board identity (Model ID `4543` vs `454A`, Board ID, Voice Board ID, MAC count) without exposing secrets:
 ```bash
 python3 scripts/vmg8825_mrd_info.py ./vmg8825_backup/mtd0_cferom.bin
 ```
@@ -113,7 +113,7 @@ grep -c HW_OFFLOAD /proc/net/nf_conntrack
 grep HW_OFFLOAD /proc/net/nf_conntrack | head -n 5
 cat /sys/kernel/debug/bcm63138_rdp/hwnat
 
-# 2. Check per-CPU IRQ distribution (eth0 on CPU1, PCIe radios balanced):
+# 2. Check per-CPU IRQ distribution (eth0 IRQ on CPU1, RPS / Wi-Fi txflow spread across cores):
 cat /proc/interrupts | grep -E "eth0|brcm|pcie|xhci"
 
 # 3. Inspect 5 GHz client PHY rate (e.g. 866.7 MBit/s VHT-MCS 9 80MHz):

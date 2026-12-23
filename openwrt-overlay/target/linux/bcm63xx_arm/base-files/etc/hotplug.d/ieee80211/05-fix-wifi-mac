@@ -8,7 +8,9 @@
 case "$(board_name)" in
 zyxel,vmg8825-b50b)
 	base_mac=$(mtd_get_mac_binary cferom 0x106a0)
-	[ -n "$base_mac" ] || exit 0
+	case "$base_mac" in
+	""|"00:00:00:00:00:00"|"ff:ff:ff:ff:ff:ff") exit 0 ;;
+	esac
 	case "$DEVPATH" in
 	*0001:01:00.0*)
 		macaddr_add "$base_mac" 1 > "/sys${DEVPATH}/macaddress"

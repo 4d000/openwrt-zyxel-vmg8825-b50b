@@ -3,8 +3,9 @@ Subject: [PATCH] brcmfmac: pcie: expose BCM43602/BCM43664 wireless LEDs via Chip
 
 Register Linux led_classdev instances (green:wlan-2g on BCM43602 GPIO 10,
 green:wlan-5g on BCM43664 GPIO 9) driving ChipCommon GPIOOUT/GPIOOUTEN
-directly with MSI IRQ serialization so OpenWrt / LuCI has full dynamic
-control (default-on, timer, heartbeat, netdev, etc.) over both wireless LEDs.
+directly while serializing BAR0 core window switches with bar0_lock across
+all PCIe MMIO register accesses so OpenWrt / LuCI has full dynamic control
+(default-on, timer, heartbeat, netdev, etc.) over both wireless LEDs.
 
 --- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
 +++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
@@ -16,10 +17,11 @@ control (default-on, timer, heartbeat, netdev, etc.) over both wireless LEDs.
  
  #include <soc.h>
  #include <chipcommon.h>
-@@ -364,6 +365,11 @@
+@@ -364,6 +365,12 @@
  	bool console_active;
  	struct timer_list timer;
  #endif
++	spinlock_t bar0_lock;
 +#if IS_ENABLED(CONFIG_LEDS_CLASS)
 +	struct led_classdev led_cdev;
 +	u32 led_mask;
@@ -28,7 +30,63 @@ control (default-on, timer, heartbeat, netdev, etc.) over both wireless LEDs.
  };
  
  struct brcmf_pcie_ringbuf {
-@@ -2158,6 +2164,83 @@
+@@ -471,27 +478,49 @@
+ static u16
+ brcmf_pcie_read_reg16(struct brcmf_pciedev_info *devinfo, u32 reg_offset)
+ {
+-	void __iomem *address = devinfo->regs + reg_offset;
++	unsigned long flags;
++	u16 val;
++
++	spin_lock_irqsave(&devinfo->bar0_lock, flags);
++	val = ioread16(devinfo->regs + reg_offset);
++	spin_unlock_irqrestore(&devinfo->bar0_lock, flags);
++	return val;
++}
+ 
+-	return ioread16(address);
++static u32
++__brcmf_pcie_read_reg32(struct brcmf_pciedev_info *devinfo, u32 reg_offset)
++{
++	return ioread32(devinfo->regs + reg_offset);
+ }
+ 
+ static u32
+ brcmf_pcie_read_reg32(struct brcmf_pciedev_info *devinfo, u32 reg_offset)
+ {
+-	void __iomem *address = devinfo->regs + reg_offset;
++	unsigned long flags;
++	u32 val;
+ 
+-	return (ioread32(address));
++	spin_lock_irqsave(&devinfo->bar0_lock, flags);
++	val = __brcmf_pcie_read_reg32(devinfo, reg_offset);
++	spin_unlock_irqrestore(&devinfo->bar0_lock, flags);
++	return val;
+ }
+ 
++static void
++__brcmf_pcie_write_reg32(struct brcmf_pciedev_info *devinfo, u32 reg_offset,
++			 u32 value)
++{
++	iowrite32(value, devinfo->regs + reg_offset);
++}
+ 
+ static void
+ brcmf_pcie_write_reg32(struct brcmf_pciedev_info *devinfo, u32 reg_offset,
+ 		       u32 value)
+ {
+-	void __iomem *address = devinfo->regs + reg_offset;
++	unsigned long flags;
+ 
+-	iowrite32(value, address);
++	spin_lock_irqsave(&devinfo->bar0_lock, flags);
++	__brcmf_pcie_write_reg32(devinfo, reg_offset, value);
++	spin_unlock_irqrestore(&devinfo->bar0_lock, flags);
+ }
+ 
+ 
+@@ -2158,6 +2187,83 @@
  #define BRCMF_PCIE_FW_CLM	2
  #define BRCMF_PCIE_FW_TXCAP	3
  
@@ -38,36 +96,36 @@ control (default-on, timer, heartbeat, netdev, etc.) over both wireless LEDs.
 +{
 +	struct brcmf_pciedev_info *devinfo =
 +		container_of(cdev, struct brcmf_pciedev_info, led_cdev);
++	unsigned long flags;
 +	u32 val;
 +
-+	if (devinfo->state != BRCMFMAC_PCIE_STATE_UP || !devinfo->ci ||
-+	    !devinfo->irq_allocated)
++	if (devinfo->state != BRCMFMAC_PCIE_STATE_UP || !devinfo->ci)
 +		return 0;
 +
-+	disable_irq(devinfo->pdev->irq);
++	spin_lock_irqsave(&devinfo->bar0_lock, flags);
 +	brcmf_pcie_select_core(devinfo, BCMA_CORE_CHIPCOMMON);
 +
-+	val = brcmf_pcie_read_reg32(devinfo, BCMA_CC_GPIOCTL);
-+	brcmf_pcie_write_reg32(devinfo, BCMA_CC_GPIOCTL,
-+			       val & ~devinfo->led_mask);
++	val = __brcmf_pcie_read_reg32(devinfo, BCMA_CC_GPIOCTL);
++	__brcmf_pcie_write_reg32(devinfo, BCMA_CC_GPIOCTL,
++				 val & ~devinfo->led_mask);
 +
-+	val = brcmf_pcie_read_reg32(devinfo, BCMA_CC_GPIOTOUTM);
-+	brcmf_pcie_write_reg32(devinfo, BCMA_CC_GPIOTOUTM,
-+			       val & ~devinfo->led_mask);
++	val = __brcmf_pcie_read_reg32(devinfo, BCMA_CC_GPIOTOUTM);
++	__brcmf_pcie_write_reg32(devinfo, BCMA_CC_GPIOTOUTM,
++				 val & ~devinfo->led_mask);
 +
-+	val = brcmf_pcie_read_reg32(devinfo, BCMA_CC_GPIOOUTEN);
-+	brcmf_pcie_write_reg32(devinfo, BCMA_CC_GPIOOUTEN,
-+			       val | devinfo->led_mask);
++	val = __brcmf_pcie_read_reg32(devinfo, BCMA_CC_GPIOOUTEN);
++	__brcmf_pcie_write_reg32(devinfo, BCMA_CC_GPIOOUTEN,
++				 val | devinfo->led_mask);
 +
-+	val = brcmf_pcie_read_reg32(devinfo, BCMA_CC_GPIOOUT);
++	val = __brcmf_pcie_read_reg32(devinfo, BCMA_CC_GPIOOUT);
 +	if (value)
 +		val &= ~devinfo->led_mask;
 +	else
 +		val |= devinfo->led_mask;
-+	brcmf_pcie_write_reg32(devinfo, BCMA_CC_GPIOOUT, val);
++	__brcmf_pcie_write_reg32(devinfo, BCMA_CC_GPIOOUT, val);
 +
 +	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
-+	enable_irq(devinfo->pdev->irq);
++	spin_unlock_irqrestore(&devinfo->bar0_lock, flags);
 +
 +	return 0;
 +}
@@ -112,7 +170,7 @@ control (default-on, timer, heartbeat, netdev, etc.) over both wireless LEDs.
  static void brcmf_pcie_setup(struct device *dev, int ret,
  			     struct brcmf_fw_request *fwreq)
  {
-@@ -2254,6 +2337,8 @@
+@@ -2254,6 +2360,8 @@
  
  	brcmf_pcie_fwcon_timer(devinfo, true);
  
@@ -121,7 +179,15 @@ control (default-on, timer, heartbeat, netdev, etc.) over both wireless LEDs.
  	return;
  
  fail:
-@@ -2624,6 +2709,8 @@
+@@ -2493,6 +2601,7 @@
+ 	if (devinfo == NULL)
+ 		return ret;
+ 
++	spin_lock_init(&devinfo->bar0_lock);
+ 	devinfo->pdev = pdev;
+ 	pcie_bus_dev = NULL;
+ 	devinfo->ci = brcmf_chip_attach(devinfo, pdev->device,
+@@ -2624,6 +2733,8 @@
  	brcmf_pcie_bus_console_read(devinfo, false);
  	brcmf_pcie_fwcon_timer(devinfo, false);
  

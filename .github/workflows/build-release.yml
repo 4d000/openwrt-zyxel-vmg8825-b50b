@@ -204,14 +204,14 @@ jobs:
             - **Packages & `kmod-*` feed:** Pre-configured out of the box (see [docs/PACKAGES_AND_UPDATES.md](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/blob/main/docs/PACKAGES_AND_UPDATES.md)).
 
       - name: Upload GitHub Pages artifact (kmod-* apk feed)
-        if: inputs.skip_release != true
+        if: inputs.skip_release != true && (github.event_name == 'push' || inputs.build_all_kmods == true)
         uses: actions/upload-pages-artifact@v3
         with:
           path: pages-site
 
   deploy-pages:
     needs: build
-    if: inputs.skip_release != true
+    if: inputs.skip_release != true && (github.event_name == 'push' || inputs.build_all_kmods == true)
     runs-on: ubuntu-24.04
     environment:
       name: github-pages

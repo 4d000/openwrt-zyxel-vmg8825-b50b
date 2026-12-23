@@ -1,5 +1,18 @@
---- a/drivers/mtd/parsers/ofpart_bcm4908.c
-+++ b/drivers/mtd/parsers/ofpart_bcm4908.c
+diff -ruN /tmp/p710_orig/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c /tmp/p710/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c
+--- a/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c	2026-12-23 17:10:40.867280173 +0100
++++ b/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c	2026-12-23 17:10:40.869975892 +0100
+@@ -33,7 +33,7 @@
+ 
+ 	/* Don't parse backup partitions */
+ 	if (strcmp(mtd->name, "firmware"))
+-		return -EINVAL;
++		return 0;
+ 
+ 	/* Find the end of JFFS2 bootfs partition */
+ 	offset = 0;
+diff -ruN /tmp/p710_orig/drivers/mtd/parsers/ofpart_bcm4908.c /tmp/p710/drivers/mtd/parsers/ofpart_bcm4908.c
+--- a/drivers/mtd/parsers/ofpart_bcm4908.c	2026-12-23 17:10:40.867205057 +0100
++++ b/drivers/mtd/parsers/ofpart_bcm4908.c	2026-12-23 17:10:40.888939116 +0100
 @@ -5,6 +5,7 @@
  
  #include <linux/module.h>
@@ -16,7 +29,7 @@
  
  static long long bcm4908_partitions_fw_offset(void)
  {
-@@ -47,19 +49,113 @@
+@@ -47,19 +49,109 @@
  	return -ENOENT;
  }
  
@@ -27,11 +40,7 @@
 +		return 0;
 +	if (b < 0)
 +		return 1;
-+	if (a == 0 && b == 999)
-+		return 1;
-+	if (a == 999 && b == 0)
-+		return 0;
-+	return a > b;
++	return ((a - b + 1000) % 1000) < 500 && a != b;
 +}
 +
 +static int bcm4908_scan_cferam_seq(struct mtd_info *mtd, u64 part_off, u64 part_size)
@@ -111,7 +120,7 @@
 +			seq = bcm4908_scan_cferam_seq(mtd, parts[i].offset, parts[i].size);
 +			pr_info("ofpart_bcm4908: bank %d @0x%llx cferam=%03d\n",
 +				i, (unsigned long long)parts[i].offset, seq);
-+			if (seq >= 0 && (bcm4908_cferam_newer(seq, best_seq) || seq == best_seq)) {
++			if (seq >= 0 && bcm4908_cferam_newer(seq, best_seq)) {
 +				best_seq = seq;
 +				active_idx = i;
 +			}
@@ -132,14 +141,3 @@
  		}
  	}
  
---- a/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c
-+++ b/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c
-@@ -33,7 +33,7 @@
- 
- 	/* Don't parse backup partitions */
- 	if (strcmp(mtd->name, "firmware"))
--		return -EINVAL;
-+		return 0;
- 
- 	/* Find the end of JFFS2 bootfs partition */
- 	offset = 0;

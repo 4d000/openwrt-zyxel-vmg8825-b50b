@@ -59,6 +59,8 @@ platform_read_cferam_idx() {
 	mtd=$(find_mtd_part "$part")
 	[ -z "$mtd" ] && return 1
 
+	[ "$(dd if="$mtd" bs=1 count=2 2>/dev/null | hexdump -v -e '1/2 "%04x"')" = "1985" ] || return 1
+
 	dir="/tmp/sysupgrade-cferam-$part"
 	rm -rf "$dir"
 	mkdir -p "$dir"
@@ -80,7 +82,10 @@ platform_save_existing_cferam() {
 
 	rm -f "$dst"
 	for part in bootfs firmware_backup firmware; do
-		[ -n "$(find_mtd_index "$part")" ] || continue
+		local pmtd
+		pmtd=$(find_mtd_part "$part")
+		[ -n "$pmtd" ] || continue
+		[ "$(dd if="$pmtd" bs=1 count=2 2>/dev/null | hexdump -v -e '1/2 "%04x"')" = "1985" ] || continue
 		dir="/tmp/sysupgrade-rescue-$part"
 		rm -rf "$dir"
 		mkdir -p "$dir"
@@ -188,10 +193,11 @@ platform_check_image() {
 	fi
 
 	# Stock Zyxel VMG8825-B50B OEM firmware is a single unified JFFS2 image
-	# (no separate UBI/SquashFS rootfs offset for bcm4908img). Accept it if
-	# vZyToken matched BCM63138/VMG8825-B50B and payload starts with JFFS2 magic.
+	# (no separate UBI/SquashFS rootfs offset for bcm4908img). Verify both
+	# JFFS2 magic and its trailing 20-byte WFI CRC32 before accepting.
 	magic=$(dd if="$tmp" bs=1 count=2 2>/dev/null | hexdump -v -e '1/2 "%04x"')
-	if [ "$BCM63138_FW_FORMAT" = "zyxel-ras" ] && [ "$magic" = "1985" ]; then
+	if [ "$BCM63138_FW_FORMAT" = "zyxel-ras" ] && [ "$magic" = "1985" ] &&
+	   bcm4908img jffs2crc -i "$tmp" >/dev/null 2>&1; then
 		notify_firmware_no_backup
 		rm -f "$tmp"
 		return 0

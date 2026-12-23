@@ -198,7 +198,7 @@ If you **already** have root or supervisor SSH access on your stock Zyxel firmwa
 ```bash
 ./scripts/vmg8825_ssh_backup_and_install.sh backup root@192.168.1.1 ./vmg8825_backup --full
 ```
-*(Replace `root@192.168.1.1` with `supervisor@192.168.1.1` or your stock SSH user if applicable.)*
+*(Use `root@192.168.1.1` or another account that provides a `/bin/sh` shell; standard `admin` / stock `supervisor` accounts that land in `ZySH>` can run `zycli` interactively below, whereas raw `/dev/mtd*` backup requires a `/bin/sh` root shell.)*
 
 This creates `./vmg8825_backup/` containing all factory partitions (`mtd0_cferom.bin`, `data`, `romfile`, `rom-d`, `wwan`, full compressed firmware banks, `SHA256SUMS`) and `cferam_router.bin`.
 
@@ -341,9 +341,9 @@ Once OpenWrt is installed on NAND, you **never** need `vmg8825_factory_builder.p
 
 `platform.sh` automatically rescues your router's own `cferam.XXX` from `mtd:bootfs`, flashes the new public GPLv2 `squashfs.bin`, and writes `cferam.(max+1)` back cleanly while preserving `/etc/config`, SSH keys, and any paths listed in `/etc/sysupgrade.conf` (including extracted Wi-Fi blobs).
 
-> **Important (Standard OpenWrt Behavior):** Like all OpenWrt `sysupgrade` operations, **extra packages installed via `apk` after flashing** (such as `luci-app-adguardhome`, `luci-app-samba4`, `htop`, etc.) are wiped when `/overlay` is refreshed and must be reinstalled after reboot. Non-UCI config folders outside `/etc/config/` (for example `/etc/adguardhome`) must be added to `/etc/sysupgrade.conf` if you want them preserved. When using `vmg8825-upgrade`, your extra package list is automatically saved to `/etc/config/vmg8825-user-packages.list` so you can reinstall everything after reboot with:
+> **Important (Standard OpenWrt Behavior):** Like all OpenWrt `sysupgrade` operations, **extra packages installed via `apk` after flashing** (such as `luci-app-adguardhome`, `luci-app-samba4`, `htop`, etc.) are wiped when `/overlay` is refreshed and must be reinstalled after reboot. Non-UCI config folders outside `/etc/config/` (for example `/etc/adguardhome`) must be added to `/etc/sysupgrade.conf` if you want them preserved. When using `vmg8825-upgrade`, your extra package list is automatically saved to `/etc/vmg8825-user-packages.list` (and added to `/etc/sysupgrade.conf`) so you can reinstall everything after reboot with:
 > ```sh
-> apk update && xargs apk add < /etc/config/vmg8825-user-packages.list
+> apk update && xargs apk add < /etc/vmg8825-user-packages.list
 > ```
 
 ### Method 1 — LuCI Web GUI (1-Click)
@@ -389,5 +389,5 @@ You can revert to **any** official Zyxel `VMG8825-B50B` OEM firmware (`ABLZ` or 
 | `vmg8825-extract-wifi-fw` skips blobs (`V5.17` `-noclminc` / `10.10.131.*`) | Normal if your router's backup bank holds `V5.17` — including units that flashed `V5.17` (`ABNY`, `ABLZ`, `nontiseguo`, `Takuya`) **once** over `V5.13` before installing OpenWrt (OpenWrt overwrote the older `V5.13` bank). Extract the March 2020 blobs on your PC from an official `V5.13` `.bin` (`V513ABNY2C0.bin` / `V5.13(ABLZ.1)b10`) via `--extract-wifi-fw` and `scp -O` them to `/lib/firmware/brcm/` — see [Step A4](#step-a4--enable-both-wi-fi-radios-required-for-24-ghz--best-5-ghz). |
 | Browser warns about certificate on `https://192.168.1.1` after flashing OpenWrt | Normal! OpenWrt generates a unique self-signed HTTPS certificate per router on first boot. Click *Advanced → Proceed*. |
 | Wi-Fi SSIDs don't appear after first OpenWrt boot | Normal! OpenWrt disables Wi-Fi by default for security. Log into LuCI → **Network → Wireless**, set your country code, configure WPA2-PSK (CCMP), and click **Enable**. |
-| `sysupgrade` from `initramfs` refuses public `squashfs.bin` | Public `squashfs.bin` intentionally omits proprietary `cferam.000`. On first-time flash from `initramfs`, pass a `.ras.bin` built with `vmg8825_factory_builder.py`. |
+| `sysupgrade` from `initramfs` refuses public `squashfs.bin` | `platform.sh` automatically rescues `cferam.XXX` from NAND when flashing public `squashfs.bin` from `initramfs`; this only fails if NAND itself has no recoverable `cferam.XXX` in `bootfs`/`firmware`/`firmware_backup` (in which case build and flash a `.ras.bin` with `vmg8825_factory_builder.py`). |
 | Can't reach `192.168.1.1` after return-to-stock | Release/renew your PC's DHCP lease (`ipconfig /renew` or reconnect Ethernet) and allow up to 3 minutes for Zyxel's first-boot initialization. |

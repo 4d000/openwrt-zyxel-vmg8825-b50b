@@ -6,13 +6,13 @@
  	case BCM_PMB_PCIE2:
 +		if (of_device_is_compatible(pmb->dev->of_node, "brcm,bcm63138-pmb")) {
 +			void __iomem *perf = ioremap(0xfffe8000, 0x200);
-+			if (perf) {
-+				/* Bit 17: PCIE_CLK_EN, Bit 5: WLAN_OCP_CLK_EN */
-+				writel(readl(perf + 0x04) | 0x00020020, perf + 0x04);
-+				/* Bit 0: PCIe0, Bit 1: PCIe1 soft reset */
-+				writel(readl(perf + 0x180) | 0x3, perf + 0x180);
-+				iounmap(perf);
-+			}
++			if (!perf)
++				return -ENOMEM;
++			/* Bit 17: PCIE_CLK_EN, Bit 5: WLAN_OCP_CLK_EN */
++			writel(readl(perf + 0x04) | 0x00020020, perf + 0x04);
++			/* Bit 0: PCIe0, Bit 1: PCIe1 soft reset */
++			writel(readl(perf + 0x180) | 0x3, perf + 0x180);
++			iounmap(perf);
 +		}
  		return bcm_pmb_power_on_zone(pmb, data->bus, data->device, 0);
  	case BCM_PMB_HOST_USB:

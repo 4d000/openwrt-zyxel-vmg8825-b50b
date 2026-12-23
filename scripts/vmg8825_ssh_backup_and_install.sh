@@ -111,11 +111,11 @@ backup)
 		if [ "$size_dec" -gt 16777216 ]; then
 			out="$OUTDIR/${dev}_${name}.bin.gz"
 			echo "  [DUMP] $dev ($name, $((size_dec / 1048576)) MiB) -> $out (gzip)..."
-			ssh "${SSH_OPTS[@]}" "$TARGET" "cat /dev/${dev}ro 2>/dev/null || cat /dev/${dev}" | gzip -1 > "$out"
+			ssh "${SSH_OPTS[@]}" "$TARGET" "if [ -c '/dev/${dev}ro' ]; then cat '/dev/${dev}ro'; else cat '/dev/${dev}'; fi" | gzip -1 > "$out"
 		else
 			out="$OUTDIR/${dev}_${name}.bin"
 			echo "  [DUMP] $dev ($name, $((size_dec / 1024)) KiB) -> $out ..."
-			ssh "${SSH_OPTS[@]}" "$TARGET" "cat /dev/${dev}ro 2>/dev/null || cat /dev/${dev}" > "$out"
+			ssh "${SSH_OPTS[@]}" "$TARGET" "if [ -c '/dev/${dev}ro' ]; then cat '/dev/${dev}ro'; else cat '/dev/${dev}'; fi" > "$out"
 			if [ ! -s "$out" ]; then
 				echo "  [WARN] $out is empty — check permissions on $TARGET"
 			fi
@@ -159,7 +159,7 @@ backup)
 	fi
 
 	echo "[4/4] Generating SHA256SUMS ..."
-	(cd "$OUTDIR" && sha256sum * > SHA256SUMS)
+	(cd "$OUTDIR" && rm -f SHA256SUMS && sha256sum ./* > SHA256SUMS.tmp && mv SHA256SUMS.tmp SHA256SUMS)
 	echo ""
 	echo "Backup complete in: $OUTDIR"
 	echo "Keep this backup folder PRIVATE — mtd0_cferom.bin contains your router's"
