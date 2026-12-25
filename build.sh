@@ -68,8 +68,8 @@ echo "[3/6] Copying bcm63xx_arm / Zyxel VMG8825-B50B overlay..."
 cp -a "$SCRIPT_DIR/openwrt-overlay/." "$BUILD_DIR/"
 
 if [ -n "$CFERAM_PATH" ]; then
-	echo "  Including local user-supplied cferam -> cferam-zyxel_vmg8825-b50b.bin (will also build .ras.bin)"
-	cp "$CFERAM_PATH" "$BUILD_DIR/target/linux/bcm63xx_arm/image/cferam-zyxel_vmg8825-b50b.bin"
+	echo "  Including local user-supplied cferam -> cferam-zyxel_vmg8828-b50b.bin (will also build .ras.bin)"
+	cp "$CFERAM_PATH" "$BUILD_DIR/target/linux/bcm63xx_arm/image/cferam-zyxel_vmg8828-b50b.bin"
 fi
 
 echo "[4/6] Updating and installing OpenWrt feeds..."
@@ -77,8 +77,9 @@ cd "$BUILD_DIR"
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-echo "[5/6] Configuring target (zyxel_vmg8825-b50b)..."
-cp target/linux/bcm63xx_arm/vmg8825-b50b.diffconfig .config
+CONFIG_FILE="${CONFIG_FILE:-vmg8828-b50b.diffconfig}"
+echo "[5/6] Configuring target ($CONFIG_FILE)..."
+cp "target/linux/bcm63xx_arm/$CONFIG_FILE" .config
 if [ "$ALL_KMODS" = "1" ]; then
 	echo "CONFIG_ALL_KMODS=y" >> .config
 	echo "CONFIG_ALL_NONSHARED=y" >> .config
