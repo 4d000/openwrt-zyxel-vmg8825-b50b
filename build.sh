@@ -15,6 +15,7 @@ BUILD_DIR="${BUILD_DIR:-$SCRIPT_DIR/openwrt-src}"
 JOBS="${JOBS:-$(nproc)}"
 ALL_KMODS=0
 CFERAM_PATH=""
+DEVICE="${DEVICE:-vmg8825-b50b}"
 
 usage() {
 	cat <<'EOF'
@@ -25,6 +26,7 @@ Options:
   --jobs N          Parallel make jobs (default: nproc)
   --all-kmods       Build all kernel modules (CONFIG_ALL_KMODS=y) for self-hosted apk feed
   --cferam PATH     Optional local path to your OWN cferam binary (also generates .ras.bin locally)
+  --device NAME     Device profile to build (default: vmg8825-b50b)
   -h, --help        Show this help
 
 Examples:
@@ -41,6 +43,7 @@ while [ $# -gt 0 ]; do
 		--jobs) [ $# -ge 2 ] || { echo "Missing argument for $1" >&2; exit 1; }; JOBS="$2"; shift 2 ;;
 		--all-kmods) ALL_KMODS=1; shift ;;
 		--cferam) [ $# -ge 2 ] || { echo "Missing argument for $1" >&2; exit 1; }; CFERAM_PATH="$2"; shift 2 ;;
+		--device) [ $# -ge 2 ] || { echo "Missing argument for $1" >&2; exit 1; }; DEVICE="$2"; shift 2 ;;
 		-h|--help) usage ;;
 		*) echo "Unknown option: $1" >&2; exit 1 ;;
 	esac
@@ -68,8 +71,8 @@ echo "[3/6] Copying bcm63xx_arm / Zyxel VMG8825-B50B overlay..."
 cp -a "$SCRIPT_DIR/openwrt-overlay/." "$BUILD_DIR/"
 
 if [ -n "$CFERAM_PATH" ]; then
-	echo "  Including local user-supplied cferam -> cferam-zyxel_vmg8828-b50b.bin (will also build .ras.bin)"
-	cp "$CFERAM_PATH" "$BUILD_DIR/target/linux/bcm63xx_arm/image/cferam-zyxel_vmg8828-b50b.bin"
+	echo "  Including local user-supplied cferam -> cferam-zyxel_${DEVICE}.bin (will also build .ras.bin)"
+	cp "$CFERAM_PATH" "$BUILD_DIR/target/linux/bcm63xx_arm/image/cferam-zyxel_${DEVICE}.bin"
 fi
 
 echo "[4/6] Updating and installing OpenWrt feeds..."
@@ -77,7 +80,7 @@ cd "$BUILD_DIR"
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-CONFIG_FILE="${CONFIG_FILE:-vmg8828-b50b.diffconfig}"
+CONFIG_FILE="${CONFIG_FILE:-${DEVICE}.diffconfig}"
 echo "[5/6] Configuring target ($CONFIG_FILE)..."
 cp "target/linux/bcm63xx_arm/$CONFIG_FILE" .config
 if [ "$ALL_KMODS" = "1" ]; then

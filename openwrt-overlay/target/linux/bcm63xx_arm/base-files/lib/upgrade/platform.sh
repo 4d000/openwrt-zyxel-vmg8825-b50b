@@ -28,8 +28,14 @@ platform_prepare_bcm4908img() {
 		chip_id=$(get_hex_u32_le "$src" $((size - 1016)))
 		product=$(get_content "$src" $((size - 1004)) 12)
 		if [ "$wfi_ver" = "00005732" ] && [ "$chip_id" = "00063138" ]; then
+			# Only accept the image for THIS board: a VMG8825 must not flash a
+			# VMG8828 .ras.bin, or vice versa.
+			case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
+				zyxel,vmg8828-b50b) _ras_product="VMG8828-B50B*" ;;
+				*)                  _ras_product="VMG8825-B50B*" ;;
+			esac
 			case "$product" in
-				VMG8825-B50B*|VMG8828-B50B*)
+				$_ras_product)
 					BCM63138_FW_FORMAT="zyxel-ras"
 					head -c $((size - 1004)) "$src" > "$dst"
 					return 0

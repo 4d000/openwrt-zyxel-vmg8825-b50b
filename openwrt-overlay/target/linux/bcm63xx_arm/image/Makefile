@@ -85,7 +85,7 @@ define Device/zyxel_vmg8825-b50b
   DEVICE_MODEL := VMG8825-B50B
   DEVICE_DTS := bcm63138-zyxel-vmg8825-b50b
   SUPPORTED_DEVICES := zyxel,vmg8825-b50b
-  DEVICE_PACKAGES := kmod-brcmfmac brcmfmac-firmware-4366c0-pcie brcmfmac-firmware-43602a1-pcie pciutils iw wpad-openssl wireless-regdb ubi-utils
+  DEVICE_PACKAGES := kmod-brcmfmac brcmfmac-firmware-4366c0-pcie brcmfmac-firmware-43602a1-pcie pciutils iw wpad-basic-openssl wireless-regdb ubi-utils
 ifneq ($(wildcard $(CURDIR)/cferam-zyxel_vmg8825-b50b.bin),)
   IMAGES := bin ras.bin
   IMAGE/ras.bin := append-ubi | bcm63138-bootfs | zyxel-ras
