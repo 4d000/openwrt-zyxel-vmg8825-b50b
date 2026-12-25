@@ -51,7 +51,11 @@ python3 scripts/vmg8825_factory_builder.py \
   --extract-wifi-fw ./wifi_fw
 
 scp -O ./wifi_fw/brcmfmac*.bin root@192.168.1.1:/lib/firmware/brcm/
-ssh root@192.168.1.1 reboot
+ssh root@192.168.1.1 '
+for f in /lib/firmware/brcm/brcmfmac4366c-pcie.bin /lib/firmware/brcm/brcmfmac43602-pcie.bin; do
+  [ -f "$f" ] && (grep -qxF "$f" /etc/sysupgrade.conf 2>/dev/null || echo "$f" >> /etc/sysupgrade.conf)
+done
+reboot'
 ```
 
 ---

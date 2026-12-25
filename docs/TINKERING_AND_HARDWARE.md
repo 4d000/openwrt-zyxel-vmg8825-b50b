@@ -11,7 +11,7 @@ All offsets match [`bcm63138-zyxel-vmg8825-b50b.dts`](../openwrt-overlay/target/
 | MTD | Offset | Size | Label | Purpose & Safety |
 | :--- | :---: | :---: | :--- | :--- |
 | `mtd0` | `0x00000000` | `128 KiB` | `cferom` | **READ-ONLY! NEVER ERASE.** Primary Broadcom `cferom` bootloader + CFE NVRAM + Zyxel MRD (base MAC at `0x106a0`, Model ID, hardware config). |
-| `mtd1` | `0x00020000` | `187.875 MiB` | `firmware` | Active firmware bank (dynamically swapped by `ofpart_bcm4908` based on highest `cferam.XXX`). Split dynamically into `bootfs` (`8 MiB` JFFS2) + `ubi` (`179.875 MiB` UBI: `rootfs` + `142.2 MiB` UBIFS `rootfs_data`). |
+| `mtd1` | `0x00020000` | `187.875 MiB` | `firmware` | Active firmware bank (dynamically swapped by `ofpart_bcm4908` based on highest `cferam.XXX`). Split dynamically into `bootfs` (`9 MiB` / `0x00900000`) + `ubi` (`178.875 MiB` / `0x0b2e0000`: `rootfs` + `~142 MiB` UBIFS `rootfs_data`; `bootfs.jffs2` in the image is padded to `8 MiB` / `0x800000`). |
 | `mtd2` | `0x0bc00000` | `187.875 MiB` | `firmware_backup` | Inactive second firmware bank (holds your untouched stock Zyxel OEM firmware after first Web GUI install!). |
 | `mtd3` | `0x177e0000` | `128.125 MiB` | `misc1` | Zyxel auxiliary storage partition (untouched by OpenWrt). |
 | `mtd4` | `0x1f800000` | `1 MiB` | `romfile` | Zyxel factory default config template (untouched by OpenWrt). |
@@ -19,7 +19,7 @@ All offsets match [`bcm63138-zyxel-vmg8825-b50b.dts`](../openwrt-overlay/target/
 | `mtd6` | `0x1fd00000` | `1 MiB` | `rom-d` | Zyxel factory `rom-d` defaults (untouched by OpenWrt). |
 | `mtd7` | `0x1fe00000` | `1 MiB` | `wwan` | Zyxel WWAN/LTE dongle config (untouched by OpenWrt). |
 
-> **Runtime `/proc/mtd` Note:** At runtime, `ofpart_bcm4908` assigns `firmware` vs `firmware_backup` dynamically to the active/inactive bank, and `cfe-bootfs` splits `firmware` into `bootfs` (`8 MiB`) and `ubi` (`179.875 MiB`). This shifts `/proc/mtd` indices dynamically depending on which bank is active (for example, `bootfs`/`ubi` become `mtd2`/`mtd3` when bank 1 is active, or `mtd3`/`mtd4` when bank 2 is active, shifting `misc1`–`wwan` to `mtd5`–`mtd9`). Always target partitions by label (`mtd:<label>`, such as `mtd:bootfs` or `mtd:data`) in scripts and commands rather than hardcoding `/dev/mtdN`.
+> **Runtime `/proc/mtd` Note:** At runtime, `ofpart_bcm4908` assigns `firmware` vs `firmware_backup` dynamically to the active/inactive bank, and `cfe-bootfs` splits `firmware` into `bootfs` (`9 MiB`) and `ubi` (`178.875 MiB`). This shifts `/proc/mtd` indices dynamically depending on which bank is active (for example, `bootfs`/`ubi` become `mtd2`/`mtd3` when bank 1 is active, or `mtd3`/`mtd4` when bank 2 is active, shifting `misc1`–`wwan` to `mtd5`–`mtd9`). Always target partitions by label (`mtd:<label>`, such as `mtd:bootfs` or `mtd:data`) in scripts and commands rather than hardcoding `/dev/mtdN`.
 
 ### How Broadcom Dual-Bank Boot (`cferam.XXX`) Works
 At power-on, `cferom` (`mtd0`) scans the JFFS2 root directory of **both** `0x00020000` (bank 1) and `0x0bc00000` (bank 2) for `cferam.XXX` (`000`–`999`). It loads `cferam` and `vmlinux.lz` from whichever bank has the **higher** 3-digit suffix (with `(000, 999)` wraparound).
