@@ -1,0 +1,59 @@
+#!/bin/sh
+# Zyxel VMG8828-B50B first-boot Wi-Fi defaults.
+#
+# Radios are configured but LEFT DISABLED: no network is ever on air without an explicit
+# operator decision and a passphrase.
+#
+# Slot map (verified against this board's stock boot log): PCIe 0000 = 5 GHz, PCIe 0001 = 2.4 GHz.
+# The 5 GHz channel is pinned to a non-DFS one. DFS channels (52-64, 100-140) require radar
+# detection (CAC) which needs a CLM blob; without it the radio transmits on DFS channels
+# without any radar monitoring, so it must not be used in service.
+#
+# To enable, once a passphrase is chosen:
+#   uci set wireless.default_radio0.key='...'
+#   uci set wireless.default_radio1.key='...'
+#   uci set wireless.radio0.disabled='0'
+#   uci set wireless.radio1.disabled='0'
+#   uci commit wireless && wifi
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "zyxel,vmg8828-b50b" ] || exit 0
+[ -f /etc/config/wireless ] && exit 0
+
+cat > /etc/config/wireless <<'EOF'
+config wifi-device 'radio0'
+	option type 'mac80211'
+	option path 'platform/80070000.pcie/pci0001:00/0001:00:00.0/0001:01:00.0'
+	option band '2g'
+	option channel '6'
+	option htmode 'HT40'
+	option cell_density '0'
+	option disabled '1'
+
+config wifi-iface 'default_radio0'
+	option device 'radio0'
+	option network 'lan'
+	option mode 'ap'
+	option ssid 'VMG8828'
+	option encryption 'psk2+ccmp'
+	option disabled '1'
+
+config wifi-device 'radio1'
+	option type 'mac80211'
+	option path 'platform/80060000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0'
+	option band '5g'
+	option channel '36'
+	option htmode 'VHT80'
+	option cell_density '0'
+	option disabled '1'
+
+config wifi-iface 'default_radio1'
+	option device 'radio1'
+	option network 'lan'
+	option mode 'ap'
+	option ssid 'VMG8828'
+	option encryption 'psk2+ccmp'
+	option disabled '1'
+EOF
+
+chmod 600 /etc/config/wireless
+
+exit 0

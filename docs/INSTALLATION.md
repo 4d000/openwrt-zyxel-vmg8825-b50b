@@ -57,6 +57,27 @@ To keep this project **100% legal**, we never distribute Broadcom's proprietary 
 
 ---
 
+### VMG8828-B50B: the board (calibration) file
+
+The BCM43664 radios report `Neither SPROM nor OTP has valid image`, so the host must supply
+their 590-word SROM. Stock firmware patches it per radio (5 GHz `0x43c5`, 2.4 GHz `0x43c4`,
+differing in ~397/590 words). Without it the radios work but run uncalibrated — measured about
+**10 dB weaker on 2.4 GHz** on this hardware.
+
+That data derives from Zyxel firmware and carries per-unit MACs, so it is **not** shipped in
+this repository or in releases. Generate it from your own stock firmware with
+[`scripts/vmg8828_calibration.py`](../scripts/vmg8828_calibration.py)
+([README](../scripts/vmg8828-calibration-README.md)):
+
+```sh
+python3 scripts/vmg8828_calibration.py \
+    --ko dhd.ko --map bcm43664_map.bin --kernel stockkernel.bin \
+    -o brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt
+```
+
+Install the result as `/lib/firmware/brcm/brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` and
+re-probe the radios. Leave `--mac-5g`/`--mac-2g` out so MACs keep coming from `cferom`.
+
 ## 3. Best-Practice Backup Procedure (Do Not Skip!)
 
 Your router's NAND contains unique per-device factory data in **`mtd0` (`cferom`)** (base MAC address, serial number, hardware Model ID, default Wi-Fi/admin credentials) and Zyxel runtime data in `romfile`, `data`, `rom-d`, and `wwan`.

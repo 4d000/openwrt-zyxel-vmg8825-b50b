@@ -48,6 +48,23 @@ define Build/zyxel-ras
 	mv $@.ras $@
 endef
 
+define Build/zyxel-ras8828
+	cat $@-bootfs.jffs2 $@ > $@.merged
+	rm -f $@-bootfs.jffs2
+	python3 $(TOPDIR)/scripts/addvtoken.py \
+		--endian little \
+		--chip 63138 \
+		--flashtype NAND128 \
+		--btrm 0 \
+		--product "VMG8828-B50B" \
+		--fw-version "V5.17(ABRF.0)b4" \
+		--model-id 4556 \
+		--kernelfile $@.merged \
+		$@.merged $@.ras
+	rm -f $@.merged
+	mv $@.ras $@
+endef
+
 define Device/Default
   PROFILES := Generic $$(DEVICE_NAME)
   KERNEL := kernel-bin | append-dtb
@@ -75,5 +92,18 @@ ifneq ($(wildcard $(CURDIR)/cferam-zyxel_vmg8825-b50b.bin),)
 endif
 endef
 TARGET_DEVICES += zyxel_vmg8825-b50b
+
+define Device/zyxel_vmg8828-b50b
+  DEVICE_VENDOR := Zyxel
+  DEVICE_MODEL := VMG8828-B50B
+  DEVICE_DTS := bcm63138-zyxel-vmg8828-b50b
+  SUPPORTED_DEVICES := zyxel,vmg8828-b50b
+  DEVICE_PACKAGES := kmod-brcmfmac brcmfmac-firmware-4366c0-pcie pciutils iw wpad-openssl wireless-regdb ubi-utils
+ifneq ($(wildcard $(CURDIR)/cferam-zyxel_vmg8828-b50b.bin),)
+  IMAGES := bin ras.bin
+  IMAGE/ras.bin := append-ubi | bcm63138-bootfs | zyxel-ras8828
+endif
+endef
+TARGET_DEVICES += zyxel_vmg8828-b50b
 
 $(eval $(call BuildImage))

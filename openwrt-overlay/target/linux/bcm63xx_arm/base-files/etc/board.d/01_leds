@@ -5,6 +5,29 @@
 board_config_update
 
 case "$(board_name)" in
+zyxel,vmg8828-b50b)
+	# Verified on hardware 2026-12-25: indices 10-13 are the four BACK-panel port LEDs,
+	# 15 = Internet, 22 = Link (green), 17 = Link (green, aliased), 21 = Link (amber),
+	# 27/29 = Phone, 26 = Power, gpio0 20 = SFP. The front "LAN" lamp is not on the
+	# LED controller at all (switch-driven) and is left unconfigured.
+	ucidef_set_led_netdev "port1" "Port 1" "green:lan1" "lan1" "link tx rx"
+	ucidef_set_led_netdev "port2" "Port 2" "green:lan2" "lan2" "link tx rx"
+	ucidef_set_led_netdev "port3" "Port 3" "green:lan3" "lan3" "link tx rx"
+	ucidef_set_led_netdev "port4" "Port 4" "green:lan4" "lan4" "link tx rx"
+	ucidef_set_led_netdev "internet" "Internet" "green:wan-online" "wan" "link tx rx"
+	ucidef_set_led_netdev "link" "Link" "green:wan" "br-lan" "link"
+	# Front "LAN" lamp is multiplexed across BOTH aggregate pins: it only lights when
+	# gpio0 23 and gpio0 24 are driven together, so both share the same trigger.
+	ucidef_set_led_netdev "lan_a" "LAN" "green:lan-aggregate-link" "br-lan" "link"
+	ucidef_set_led_netdev "lan_b" "LAN" "green:lan-aggregate-act" "br-lan" "link"
+	# NOTE: the panel lamps are bound to the RADIO, not the band. Verified by sysfs:
+	#   green:wlan-5g_1 -> 0000:01:00.0 (phy0) = "2.4G" lamp
+	#   green:wlan-5g   -> 0001:01:00.0 (phy1) = "5G"   lamp
+	# brcmfmac's collision-rename gave phy0 the _1 suffix, so the names look swapped.
+	# If a radio is later retasked to the other band, its lamp keeps the silkscreen name.
+	ucidef_set_led_netdev "wlan_a" "2.4G" "green:wlan-5g_1" "phy0-ap0" "link tx rx"
+	ucidef_set_led_netdev "wlan_b" "5G" "green:wlan-5g" "phy1-ap0" "link tx rx"
+	;;
 zyxel,vmg8825-b50b)
 	ucidef_set_led_netdev "wan" "WAN" "green:wan" "wan"
 	ucidef_set_led_netdev "wan_online" "Internet" "green:wan-online" "wan" "link tx rx"

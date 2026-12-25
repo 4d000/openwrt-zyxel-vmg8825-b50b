@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+// Copyright (C) 2026 4d000
+
+/dts-v1/;
+
+#include "bcm63138-zyxel-b50b-common.dtsi"
+
+/ {
+	compatible = "zyxel,vmg8828-b50b", "brcm,bcm63138", "brcm,bcmbca";
+	model = "Zyxel VMG8828-B50B";
+};
