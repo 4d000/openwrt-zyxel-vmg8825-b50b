@@ -6,6 +6,8 @@
 
 Mainline **OpenWrt (Linux 6.18)** port for the **Zyxel VMG8825-B50B** (also widely sold in Italy as the **WindTre Home&Life HUB**), powered by the Broadcom **BCM63138** dual-core ARM Cortex-A9 SoC.
 
+> **Sibling Board Support (`Zyxel VMG8828-B50B`):** Source-level support for the AC2600 sibling **VMG8828-B50B** (contributed by `@olii`) is also included (`./build.sh --device vmg8828-b50b`; see [docs/INSTALLATION.md](docs/INSTALLATION.md#vmg8828-b50b-the-board-calibration-file) and [scripts/vmg8828-calibration-README.md](scripts/vmg8828-calibration-README.md)). Pre-built releases currently target **VMG8825-B50B**.
+
 > **100% Legal & Open Source:** This repository contains **zero proprietary Zyxel or Broadcom closed-source binaries** (no `cferam`, no OEM Wi-Fi blobs, no private calibration dumps). Public releases use official `linux-firmware` for Wi-Fi and include an open-source zero-dependency Python tool (`scripts/vmg8825_factory_builder.py`) so you assemble your first-time Web GUI installer locally using your **own** router's `cferam` or official Zyxel firmware. Every future OpenWrt upgrade preserves your router's `cferam` automatically.
 
 > **Disclaimer — Use at Your Own Risk:** This project is provided **"AS IS"**, without warranty of any kind (express or implied). Flashing third-party firmware may void your hardware warranty and carries an inherent risk of rendering your device inoperable ("bricking") if instructions are not followed, power is lost during flashing, or hardware variants differ. **You are solely responsible** for backing up your device and for any damage, data loss, or service interruption resulting from using these files or guides. This is an independent community project and is not affiliated with or endorsed by Zyxel, Broadcom, WindTre, or the OpenWrt project.
@@ -153,4 +155,4 @@ All benchmarks were measured on real VMG8825-B50B hardware (Linux 6.18.60, 4-cor
 - **Test & Report Issues:** Open an Issue with your hardware variant (`ABLZ` / `ABNY`), kernel log (`dmesg`), and reproduction steps.
 - **SFP SerDes Bring-Up:** Help bring up the BCM63138 SFP SerDes link (see [docs/CONTRIBUTING_AND_PORTING.md](docs/CONTRIBUTING_AND_PORTING.md)).
 - **Upstream OpenWrt Support:** Help clean up and submit `bcm63xx_arm` patches toward mainline `openwrt/openwrt`.
-- **Port Sibling BCM63138 Routers:** Reuse this `bcm63xx_arm` target + 4-core Runner HW NAT driver for other BCM63138 routers (Zyxel VMG8828, Sercomm WD300, Technicolor DGA4130/DGA4132, Netgear D7000).
+- **Port Sibling BCM63138 Routers:** Reuse this `bcm63xx_arm` target + 4-core Runner HW NAT driver for other BCM63138 routers (Sercomm WD300, Technicolor DGA4130/DGA4132, Netgear D7000).

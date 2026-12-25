@@ -45,6 +45,7 @@ cd openwrt-zyxel-vmg8825-b50b
 ```
 
 ### Useful Build Flags
+- `./build.sh --device vmg8828-b50b` — Build for the sibling Zyxel VMG8828-B50B instead of the default `vmg8825-b50b`.
 - `./build.sh --jobs 8` — Control parallel compilation threads.
 - `./build.sh --all-kmods` — Also compile all `kmod-*` packages (`CONFIG_ALL_KMODS=y`).
 - `./build.sh --cferam /path/to/your/cferam.bin` — Optionally supply your **own** local `cferam` during a private local build to also emit a `.ras.bin` directly in `openwrt-src/bin/targets/bcm63xx_arm/generic/` (never commit `cferam` to Git!).
@@ -88,7 +89,7 @@ A major kernel bump requires a short manual rebase:
 Because this repository already solves the hardest SoC-level bring-up hurdles on Linux 6.18 (**PL310 L2 cache**, **PCIe PMB power domains + imprecise abort handler**, **USB 3.0 PHY**, **StarFighter2 GPHY/DSA**, **4-core Runner HW NAT offload**, **dual-bank `cferam` MTD parser**, and **brcmfmac DHDHDR**), porting sibling BCM63138 boards mainly requires a new `.dts`, `01_leds`/`02_network` entries, and image packaging rules!
 
 Great candidate sibling devices sharing **BCM63138**:
-- **Zyxel VMG8828-B50B** (WindTre Home&Life HUB AC2600 sibling)
+- **Zyxel VMG8828-B50B** *(already supported via `--device vmg8828-b50b`, contributed in PR #5)*
 - **Sercomm WD300** (WindTre Home&Life HUB sibling)
 - **Technicolor DGA4130** (TIM Smart Modem Plus / AGTEF) & **DGA4132** (TIM Hub / AGTHP)
 - **Netgear Nighthawk D7000 (v1)**

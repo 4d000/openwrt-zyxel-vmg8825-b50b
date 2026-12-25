@@ -68,7 +68,7 @@ endef
 define Device/Default
   PROFILES := Generic $$(DEVICE_NAME)
   KERNEL := kernel-bin | append-dtb
-  KERNEL_DEPENDS = $$(wildcard $(DTS_DIR)/$$(DEVICE_DTS).dts)
+  KERNEL_DEPENDS = $$(wildcard $(DTS_DIR)/$$(DEVICE_DTS).dts $(DTS_DIR)/bcm63138-zyxel-b50b-common.dtsi)
   KERNEL_INITRAMFS_SUFFIX := .bin
   KERNEL_INITRAMFS := kernel-bin | append-dtb
   FILESYSTEMS := squashfs
