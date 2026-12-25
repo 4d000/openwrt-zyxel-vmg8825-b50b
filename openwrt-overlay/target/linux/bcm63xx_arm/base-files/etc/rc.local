@@ -1,0 +1,20 @@
+#!/bin/sh
+# VMG8828-B50B: both BCM43664 radios occasionally fail attach (err=-5) at boot.
+# Re-probe whichever PHY is missing, one device at a time, then bring Wi-Fi up.
+(
+	D=/sys/bus/pci/drivers/brcmfmac
+	fixed=
+	for dev in 0000:01:00.0 0001:01:00.0; do
+		for try in 1 2 3; do
+			[ -n "$(ls /sys/bus/pci/devices/$dev/ieee80211 2>/dev/null)" ] && break
+			logger -t wifi-reprobe "$dev missing, try $try"
+			[ -e "$D/$dev" ] && echo "$dev" > "$D/unbind"
+			sleep 3
+			echo "$dev" > "$D/bind"
+			sleep 8
+			fixed=1
+		done
+	done
+	[ -n "$fixed" ] && wifi
+) &
+exit 0
