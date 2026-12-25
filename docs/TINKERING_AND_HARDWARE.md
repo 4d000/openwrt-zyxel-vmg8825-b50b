@@ -1,12 +1,12 @@
 # Hardware Reference & Tinkering Guide
 
-Everything you need for safe hardware tinkering, diagnostics, serial console recovery, and kernel/driver hacking on the **Zyxel VMG8825-B50B (Broadcom BCM63138)**.
+Everything you need for safe hardware tinkering, diagnostics, serial console recovery, and kernel/driver hacking on the **Zyxel VMG8825-B50B & VMG8828-B50B (Broadcom BCM63138)**.
 
 ---
 
 ## 1. 512 MiB SLC NAND Flash Layout (`/proc/mtd`)
 
-All offsets match [`bcm63138-zyxel-vmg8825-b50b.dts`](../openwrt-overlay/target/linux/bcm63xx_arm/files/arch/arm/boot/dts/broadcom/bcm63138-zyxel-vmg8825-b50b.dts) (eraseblock size: `128 KiB` / `0x20000`, page size: `2048 B`, 4-bit ECC per 512 B):
+All offsets match [`bcm63138-zyxel-b50b-common.dtsi`](../openwrt-overlay/target/linux/bcm63xx_arm/files/arch/arm/boot/dts/broadcom/bcm63138-zyxel-b50b-common.dtsi) (shared by VMG8825-B50B and VMG8828-B50B; eraseblock size: `128 KiB` / `0x20000`, page size: `2048 B`, 4-bit ECC per 512 B):
 
 | MTD | Offset | Size | Label | Purpose & Safety |
 | :--- | :---: | :---: | :--- | :--- |
@@ -41,10 +41,10 @@ Checks:
 - 4-Core Broadcom Runner `[HW_OFFLOAD]` active conntrack flow count and `/sys/kernel/debug/bcm63138_rdp/hwnat` counters (`conduit`, `active_flows`/`added`/`deleted`, `rejected_non_sf2`, `rejected_unsupported`, `hw_errors` — added in `v2026.11-r7`)
 - Ethernet DSA switch port link states (`lan1`–`lan4`, `wan`)
 - IRQ affinity (`eth0`, PCIe Wi-Fi) & RPS masks
-- Both Wi-Fi radios (`BCM43664` 5 GHz + `BCM43602` 2.4 GHz): active firmware versions and sources (`linux-firmware` vs local OEM extract)
+- Both Wi-Fi radios: active firmware versions and sources (`linux-firmware` vs local OEM extract; `BCM43664` + `BCM43602` on VMG8825-B50B, or dual `BCM43664` + optional calibration status on VMG8828-B50B)
 
 ### B. Local Hardware / MRD Backup Inspector (`vmg8825_mrd_info.py`)
-Run on your PC against your **own** `mtd0_cferom.bin` backup to inspect hardware board identity (Model ID `4543` vs `454A`, Board ID, Voice Board ID, MAC count) without exposing secrets:
+Run on your PC against your **own** `mtd0_cferom.bin` backup to inspect hardware board identity (Model ID `4543` WindTre VMG8825, `454A` Generic VMG8825, `4556` WindTre VMG8828, Board ID, Voice Board ID, MAC count) without exposing secrets:
 ```bash
 python3 scripts/vmg8825_mrd_info.py ./vmg8825_backup/mtd0_cferom.bin
 ```
@@ -60,10 +60,10 @@ python3 scripts/vmg8825_factory_builder.py --inspect firmware.bin
 ## 3. Hardware Subsystem Map
 
 ### PCIe Devices
-| PCIe Bus | Chip | Band / Specs | Driver | NVRAM File |
+| PCIe Bus | Chip (`VMG8825-B50B` / `VMG8828-B50B`) | Band / Specs | Driver | NVRAM File |
 | :--- | :--- | :--- | :--- | :--- |
-| `0000:01:00.0` (`pcie0`) | Broadcom **BCM43664** (`14e4:4365`) | 5 GHz 4×4:4 802.11ac Wave 2 | `brcmfmac` (`DHDHDR`) | `brcmfmac4366c-pcie.zyxel,vmg8825-b50b.txt` |
-| `0001:01:00.0` (`pcie1`) | Broadcom **BCM43602** (`14e4:aa52`) | 2.4 GHz 3×3:3 802.11n | `brcmfmac` | `brcmfmac43602-pcie.zyxel,vmg8825-b50b.txt` |
+| `0000:01:00.0` (`pcie0`) | Broadcom **BCM43664** (`14e4:4365`) | 5 GHz 4×4:4 802.11ac Wave 2 *(or 2.4 GHz on VMG8828)* | `brcmfmac` (`DHDHDR`) | `brcmfmac4366c-pcie.zyxel,vmg8825-b50b.txt` / `brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` |
+| `0001:01:00.0` (`pcie1`) | **BCM43602** (`14e4:aa52`, VMG8825) / **BCM43664** (VMG8828) | 2.4 GHz 3×3:3 N (VMG8825) / 5 GHz 4×4:4 AC (VMG8828) | `brcmfmac` | `brcmfmac43602-pcie.zyxel,vmg8825-b50b.txt` / `brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` |
 
 ### Ethernet Switch (`bcm_sf2` DSA)
 | Switch Port | Linux Interface | PHY | Notes |
@@ -79,7 +79,7 @@ python3 scripts/vmg8825_factory_builder.py --inspect firmware.bin
 ### Key GPIOs (Reference for Hardware Hackers)
 - **Buttons (`gpio-keys-polled`):** Reset (`gpio1 0`), WPS (`gpio1 1`), Wi-Fi (`gpio1 3`) — all active-low.
 - **Wi-Fi Reset / Disable Hogs:** 5 GHz reset (`gpio2 27`), 2.4 GHz reset (`gpio2 28`), 5 GHz disable (`gpio3 19`), 2.4 GHz disable (`gpio3 24`).
-- **SFP Cage (`i2c-sfp` & `sff,sfp`):** SDA (`gpio3 21`), SCL (`gpio3 23`), MOD-DEF0 (`gpio2 14`), LOS (`gpio0 28`), TX-Fault (`gpio2 12`), TX-Disable (`gpio2 13`), SFP LED (`gpio0 20`).
+- **SFP Cage (`i2c-sfp` & `sff,sfp`):** SDA (`gpio3 21`), SCL (`gpio3 23`), MOD-DEF0 (`gpio2 14`), LOS (`gpio0 28`; note Zyxel `boardparms_63138.c` lists `BP_GPIO_28_AL` for VMG8825 vs `BP_GPIO_28_AH` for VMG8828, untested on SFP hardware), TX-Fault (`gpio2 12`), TX-Disable (`gpio2 13`), SFP LED (`gpio0 20`).
 
 ---
 
@@ -95,7 +95,7 @@ Standard Zyxel CFE commands (available on stock locked CFE):
 - `ATGO` — Continue booting from flash (or from TFTP host if host boot is enabled).
 - `ATSR` — Reboot the router.
 
-Advanced commands (unlocked on VMG8825-B50B `CFE 1.0.38-118.8` / Multiboot 1.3 via `ATSE VMG8825_B50B` + `ATEN 1 <key>` — see [docs/INSTALLATION.md](INSTALLATION.md#option-c2--boot-initramfsbin-in-ram-only-does-not-flash-nand) for the offline key helper):
+Advanced commands (unlocked on `CFE 1.0.38-118.8` / Multiboot 1.3 via `ATSE VMG8825_B50B` — or `ATSE VMG8828_B50B` on VMG8828 — + `ATEN 1 <key>`; see [docs/INSTALLATION.md](INSTALLATION.md#option-c2--boot-initramfsbin-in-ram-only-does-not-flash-nand) for the offline key helper):
 - `ATBT 1` — Enable block0 write access (required before `ATIP` can save bootline changes; otherwise `ATIP` fails with `Block0 is forbidden to write!`).
 - `ATIP` — Configure Board/Host IP, switch `Run from flash/host/tftp` (`f` ↔ `h`), set `Default host run file name` to `vmlinux.elf` (built with `vmg8825_factory_builder.py --make-tftp-elf <initramfs.bin> -o vmlinux.elf` at `0x04000000`), or flip `Boot image` (`0`=latest, `1`=previous bank) to boot the untouched backup bank.
 - `ATBP` / `ATWZ` — Inspect/modify board parameters and NVRAM manufacturer data (MAC, Country Code, `EngDbgFlag`, FeatureBit).

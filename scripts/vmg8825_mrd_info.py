@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Zyxel VMG8825-B50B Local Hardware / MRD Metadata Inspector (Read-Only)
+Zyxel VMG8825-B50B & VMG8828-B50B Local Hardware / MRD Metadata Inspector (Read-Only)
 
 Inspects non-secret hardware metadata from your OWN `mtd0_cferom.bin` backup
-(Broadcom NVRAM Board ID, Zyxel MRD Vendor/Product/Model ID `4543` vs `454A`,
-and MAC count) so you can verify your exact router variant (`--brand wind3`
-vs `--brand generic`) before building a `.ras.bin` image.
+(Broadcom NVRAM Board ID, Zyxel MRD Vendor/Product/Model ID `4543` / `454A` /
+`4556`, and MAC count) so you can verify your exact router variant
+(`--brand wind3`, `--brand generic`, or `--brand vmg8828`) before building a `.ras.bin` image.
 
 Intentionally does NOT read, print, or derive passwords or private keys.
 
@@ -67,6 +67,8 @@ def inspect_cferom(path: str):
             print("  Detected Brand : WindTre Home&Life HUB (ABLZ / 4543 -> use --brand wind3)")
         elif model_id == "454A":
             print("  Detected Brand : Generic Unbranded Zyxel (ABNY / 454A -> use --brand generic)")
+        elif model_id == "4556":
+            print("  Detected Brand : WindTre VMG8828-B50B (ABRF / 4556 -> use --brand vmg8828 or --brand auto)")
         else:
             print(f"  Detected Brand : Custom ISP variant (Model ID {model_id} -> pass --model-id {model_id})")
     else:

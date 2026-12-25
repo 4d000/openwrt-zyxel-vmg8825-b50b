@@ -2,30 +2,33 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 4d000
 #
-# Optional on-router legal helper: extract the user's OWN CLM-enabled March 2020
-# Broadcom Wi-Fi firmware blobs (BCM43664 10.10.122.26 + BCM43602 7.76.6) from
-# the router's untouched Zyxel V5.13 OEM `firmware_backup` NAND partition onto
-# OpenWrt's writable /overlay (/lib/firmware/brcm/).
+# Optional on-router legal helper: extract the user's OWN CLM-enabled Broadcom Wi-Fi
+# firmware blobs (VMG8825-B50B V5.13: BCM43664 10.10.122.26 + BCM43602 7.76.6;
+# VMG8828-B50B V5.13/V5.16/V5.17: BCM43664 10.10.122.26 only) from the router's
+# untouched Zyxel OEM `firmware_backup` NAND partition onto OpenWrt's writable /overlay
+# (/lib/firmware/brcm/).
 #
 # Why needed?
 #   Public OpenWrt builds ship with official `linux-firmware` (`brcmfmac-firmware-4366c0-pcie`
-#   and `brcmfmac-firmware-43602a1-pcie`), which are legally redistributable and enable 5 GHz
-#   out of the box, while 2.4 GHz (`BCM43602a3`) requires the `43602a3` blob. Extracting the
-#   March 2020 V5.13 blobs from your own router's backup partition enables 2.4 GHz and provides
-#   stronger 5 GHz TX/RX (+8 dB) and higher throughput (up to ~625 Mbps).
+#   and on VMG8825 `brcmfmac-firmware-43602a1-pcie`), which are legally redistributable and
+#   enable 5 GHz (and both bands on dual-BCM43664 VMG8828) out of the box, while VMG8825
+#   2.4 GHz (`BCM43602a3`) requires the `43602a3` blob. Extracting the March 2020 V5.13 blobs
+#   (or VMG8828 ABRF `4366c0` blob) from your own router's backup partition enables 2.4 GHz on
+#   VMG8825 and provides stronger 5 GHz TX/RX and higher throughput.
 #
-# Note: Zyxel V5.17+ blobs were compiled with `-noclminc` (no embedded CLM) and
+# Note: VMG8825 Zyxel V5.17+ blobs were compiled with `-noclminc` (no embedded CLM) and
 # will be automatically rejected by this script so Wi-Fi is never broken.
 
 set -eu
 
 FW_DIR="/lib/firmware/brcm"
 MNT="/tmp/vmg8825-oem-ro"
+BOARD=$(cat /tmp/sysinfo/board_name 2>/dev/null || true)
 
 usage() {
 	cat <<'EOF'
 Usage:
-  vmg8825-extract-wifi-fw            Extract CLM-enabled V5.13 Wi-Fi blobs from mtd:firmware_backup
+  vmg8825-extract-wifi-fw            Extract CLM-enabled OEM Wi-Fi blobs from mtd:firmware_backup
   vmg8825-extract-wifi-fw --restore  Remove overlay overrides and revert to default linux-firmware
   vmg8825-extract-wifi-fw --status   Show currently active Wi-Fi firmware files and versions
 EOF
@@ -33,7 +36,12 @@ EOF
 }
 
 show_status() {
-	for f in brcmfmac4366c-pcie.bin brcmfmac43602-pcie.bin; do
+	if [ "$BOARD" = "zyxel,vmg8828-b50b" ]; then
+		fw_files="brcmfmac4366c-pcie.bin"
+	else
+		fw_files="brcmfmac4366c-pcie.bin brcmfmac43602-pcie.bin"
+	fi
+	for f in $fw_files; do
 		p="$FW_DIR/$f"
 		if [ -f "$p" ]; then
 			sz=$(wc -c < "$p")
@@ -45,6 +53,14 @@ show_status() {
 			echo "$f: MISSING"
 		fi
 	done
+	if [ "$BOARD" = "zyxel,vmg8828-b50b" ]; then
+		cal="$FW_DIR/brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt"
+		if [ -s "$cal" ]; then
+			echo "brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt: present ($(wc -c < "$cal") bytes)"
+		else
+			echo "brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt: not installed (optional; see vmg8828_calibration.py)"
+		fi
+	fi
 }
 
 case "${1:-}" in
@@ -131,13 +147,15 @@ install_blob() {
 }
 
 install_blob "$MNT/etc/wlan/dhd/4366c0/rtecdc.bin" "brcmfmac4366c-pcie.bin"
-install_blob "$MNT/etc/wlan/dhd/43602a3/rtecdc.bin" "brcmfmac43602-pcie.bin"
+if [ "$BOARD" != "zyxel,vmg8828-b50b" ]; then
+	install_blob "$MNT/etc/wlan/dhd/43602a3/rtecdc.bin" "brcmfmac43602-pcie.bin"
+fi
 
 echo "[3/3] Syncing..."
 sync
 
 if [ "$INSTALLED" -eq 0 ]; then
-	echo "No CLM-enabled V5.13 blobs were installed. Default linux-firmware remains active."
+	echo "No CLM-enabled OEM blobs were installed. Default linux-firmware remains active."
 	exit 1
 fi
 

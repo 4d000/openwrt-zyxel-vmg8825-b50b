@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Zyxel VMG8825-B50B OpenWrt Factory Image Builder & Legal OEM Helper
+Zyxel VMG8825-B50B & VMG8828-B50B OpenWrt Factory Image Builder & Legal OEM Helper
 (Zero-Dependency Pure Python 3 — Windows / macOS / Linux)
 
 Allows any user to legally assemble a Web-GUI-flashable OpenWrt `.ras.bin`
-image for the Zyxel VMG8825-B50B (both WindTre `ABLZ` branded and generic
-`ABNY` unbranded units) WITHOUT redistributing proprietary Zyxel/Broadcom
-`cferam` or Wi-Fi firmware binaries.
+image for the Zyxel VMG8825-B50B (WindTre `ABLZ` / `4543` and Generic `ABNY` / `454A`)
+and Zyxel VMG8828-B50B (WindTre `ABRF` / `4556`) WITHOUT redistributing proprietary
+Zyxel/Broadcom `cferam` or Wi-Fi firmware binaries.
 
 Supported modes:
   1. Factory `.ras.bin` assembly from an official Zyxel OEM `.bin`:
@@ -15,14 +15,20 @@ Supported modes:
          --openwrt openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin \\
          --brand wind3 -o openwrt-vmg8825-factory.ras.bin
 
+     Or for VMG8828-B50B (`ABRF` / `4556`, auto-detected from `--oem`):
+       python3 vmg8825_factory_builder.py \\
+         --oem VMG8828_5.17_ABRF.bin \\
+         --openwrt openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-squashfs.bin \\
+         -o openwrt-vmg8828-factory.ras.bin
+
   2. Factory `.ras.bin` assembly from a `cferam` binary dumped via SSH:
        python3 vmg8825_factory_builder.py \\
          --cferam cferam.001 \\
          --openwrt openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin \\
          --brand wind3 -o openwrt-vmg8825-factory.ras.bin
 
-  3. Optional legal extraction of CLM-enabled V5.13 Wi-Fi firmware blobs
-     from the user's own official Zyxel V5.13 OEM `.bin`:
+  3. Optional legal extraction of CLM-enabled Wi-Fi firmware blobs
+     from the user's own official Zyxel OEM `.bin`:
        python3 vmg8825_factory_builder.py \\
          --oem V513ABNY2C0.bin --extract-wifi-fw ./wifi_fw
 
@@ -39,6 +45,7 @@ Copyright (C) 2026 4d000
 """
 
 import argparse
+import lzma
 import os
 import re
 import struct
@@ -62,6 +69,40 @@ BOOTFS_SIZE = 0x800000    # 8 MiB JFFS2 bootfs
 WFI_VERSION_LE = 0x00005732
 BCM63138_CHIP = 0x00063138
 FLASHTYPE_NAND128 = 3
+
+MODEL_ID_NAMES = {
+    "4543": "WindTre VMG8825-B50B (ABLZ)",
+    "454A": "Generic VMG8825-B50B (ABNY)",
+    "4556": "WindTre VMG8828-B50B (ABRF)",
+}
+
+
+def detect_cferam_board(cferam_bin: bytes):
+    """Identify VMG8825-B50B vs VMG8828-B50B from CFE project strings inside cferam."""
+    has_8825 = b"VMG8825_B50B" in cferam_bin
+    has_8828 = b"VMG8828_B50B" in cferam_bin
+    if has_8828 and not has_8825:
+        return "VMG8828-B50B"
+    if has_8825 and not has_8828:
+        return "VMG8825-B50B"
+    return None
+
+
+def detect_openwrt_board(vmlinux_lz: bytes):
+    """Identify OpenWrt target board from the appended DTB inside vmlinux.lz."""
+    if len(vmlinux_lz) <= 20:
+        return None
+    try:
+        raw = lzma.decompress(vmlinux_lz[20:])
+    except lzma.LZMAError:
+        return None
+    has_8825 = b"zyxel,vmg8825-b50b\x00" in raw
+    has_8828 = b"zyxel,vmg8828-b50b\x00" in raw
+    if has_8828 and not has_8825:
+        return "VMG8828-B50B"
+    if has_8825 and not has_8828:
+        return "VMG8825-B50B"
+    return None
 
 
 def bcm_crc32(data: bytes, crc: int = 0xFFFFFFFF) -> int:
@@ -470,7 +511,18 @@ def cmd_inspect(path: str):
     print(f"File: {path} ({len(data)} bytes)")
     for k, v in info.items():
         print(f"  {k}: {v}")
+        if k == "model_id" and v in MODEL_ID_NAMES:
+            print(f"  model_id_info: {MODEL_ID_NAMES[v]}")
     files = extract_jffs2_files(data)
+    cferam_names = sorted(k for k in files if re.fullmatch(r"cferam\.\d{3}", k))
+    if cferam_names:
+        cferam_board = detect_cferam_board(files[cferam_names[-1]])
+        if cferam_board:
+            print(f"  cferam_board: {cferam_board}")
+    if "1-openwrt" in files and "vmlinux.lz" in files:
+        owrt_board = detect_openwrt_board(files["vmlinux.lz"])
+        if owrt_board:
+            print(f"  openwrt_board: {owrt_board}")
     print("  bootfs files:")
     for name, content in sorted(files.items()):
         print(f"    - {name} ({len(content)} bytes)")
@@ -479,10 +531,21 @@ def cmd_inspect(path: str):
 def cmd_extract_wifi_fw(oem_path: str, out_dir: str):
     print(f"Scanning {oem_path} for Broadcom Wi-Fi firmware blobs (this takes a few seconds)...")
     oem_data = open(oem_path, "rb").read()
-    targets = {
-        "etc/wlan/dhd/4366c0/rtecdc.bin": "brcmfmac4366c-pcie.bin",
-        "etc/wlan/dhd/43602a3/rtecdc.bin": "brcmfmac43602-pcie.bin",
-    }
+    oem_info = parse_vzytoken(oem_data)
+    is_8828 = oem_info.get("product") == "VMG8828-B50B"
+    if is_8828:
+        print(
+            "[INFO] Detected VMG8828-B50B OEM image — extracting BCM43664 (4366c0) only "
+            "(VMG8828 has dual BCM43664 and no BCM43602)."
+        )
+        targets = {
+            "etc/wlan/dhd/4366c0/rtecdc.bin": "brcmfmac4366c-pcie.bin",
+        }
+    else:
+        targets = {
+            "etc/wlan/dhd/4366c0/rtecdc.bin": "brcmfmac4366c-pcie.bin",
+            "etc/wlan/dhd/43602a3/rtecdc.bin": "brcmfmac43602-pcie.bin",
+        }
     found = extract_jffs2_paths(oem_data, list(targets.keys()))
     if not found:
         sys.exit("ERROR: No Broadcom dhd Wi-Fi firmware blobs found in the supplied OEM image.")
@@ -498,8 +561,8 @@ def cmd_extract_wifi_fw(oem_path: str, out_dir: str):
         ver_str = ver_match.group(0).decode("ascii") if ver_match else "unknown"
         if b"noclminc" in blob or ver_str.startswith(("10.10.131.", "7.97.")):
             print(
-                f"  [SKIP] {dst_name} (fw={ver_str}): Zyxel V5.17+ blob without embedded CLM.\n"
-                "         Standalone brcmfmac requires an embedded-CLM blob (from Zyxel V5.13) or\n"
+                f"  [SKIP] {dst_name} (fw={ver_str}): CLM-less blob without embedded CLM.\n"
+                "         Standalone brcmfmac requires an embedded-CLM blob (from Zyxel V5.13 on VMG8825) or\n"
                 "         the default linux-firmware package already included in OpenWrt."
             )
             continue
@@ -513,6 +576,8 @@ def cmd_extract_wifi_fw(oem_path: str, out_dir: str):
         sys.exit("ERROR: No CLM-enabled Wi-Fi blobs were extracted (use a Zyxel V5.13 OEM .bin).")
     print(f"\nDone! Copy these files to /lib/firmware/brcm/ on your router and reboot:")
     print(f"  scp -O {out_dir}/brcmfmac*.bin root@192.168.1.1:/lib/firmware/brcm/")
+    if is_8828:
+        print("Tip: For VMG8828-B50B SROM calibration, also see scripts/vmg8828_calibration.py.")
 
 
 def cmd_make_tftp_elf(initramfs_path: str, out_path: str, load_addr: int = 0x04000000):
@@ -561,20 +626,23 @@ def cmd_make_tftp_elf(initramfs_path: str, out_path: str, load_addr: int = 0x040
 
 def main():
     p = argparse.ArgumentParser(
-        description="Build a legal, Web-GUI-flashable OpenWrt .ras.bin for Zyxel VMG8825-B50B"
+        description="Build a legal, Web-GUI-flashable OpenWrt .ras.bin for Zyxel VMG8825-B50B & VMG8828-B50B"
     )
     p.add_argument("--inspect", metavar="IMAGE", help="Inspect any Zyxel/OpenWrt firmware image and exit")
     p.add_argument("--make-tftp-elf", metavar="INITRAMFS",
                    help="Wrap OpenWrt initramfs.bin into a CFE TFTP-bootable ARM ELF (0x04000000) and exit")
-    p.add_argument("--oem", help="Path to your official Zyxel VMG8825-B50B OEM firmware (.bin)")
+    p.add_argument("--oem", help="Path to your official Zyxel VMG8825-B50B or VMG8828-B50B OEM firmware (.bin)")
     p.add_argument("--cferam", help="Alternative to --oem: path to cferam.XXX extracted directly from your router via SSH")
     p.add_argument("--openwrt", help="Path to public OpenWrt squashfs.bin (or .ras.bin)")
     p.add_argument("--extract-wifi-fw", metavar="OUTDIR",
-                   help="Extract optional CLM-enabled V5.13 Wi-Fi blobs from --oem into OUTDIR and exit")
-    p.add_argument("-o", "--output", default="openwrt-vmg8825-b50b-factory.ras.bin", help="Output file path")
-    p.add_argument("--brand", choices=["auto", "wind3", "generic"], default="auto",
-                   help="Target router brand header: auto (copy from --oem), wind3 (ABLZ / 4543), or generic (ABNY / 454A)")
-    p.add_argument("--product", help="Override Zyxel product name (default: copied from --oem, or VMG8825-B50B with --cferam)")
+                   help="Extract optional CLM-enabled Wi-Fi blobs from --oem into OUTDIR and exit")
+    p.add_argument("-o", "--output", default=None,
+                   help="Output file path (default: board-matched openwrt-vmg882*-b50b-factory.ras.bin or vmlinux.elf)")
+    p.add_argument("--brand", choices=["auto", "wind3", "generic", "vmg8828"], default="auto",
+                   help="Target router brand header: auto (copy from --oem or auto-select for VMG8828), "
+                        "wind3 (VMG8825 ABLZ/4543 or VMG8828 ABRF/4556), generic (VMG8825 ABNY/454A), "
+                        "or vmg8828 (VMG8828 ABRF/4556)")
+    p.add_argument("--product", help="Override Zyxel product name (default: detected/copied from --oem or OpenWrt image)")
     p.add_argument("--fw-version", help="Override Zyxel fw-version string (default: derived from --brand or --oem)")
     p.add_argument("--model-id", help="Override 4-hex-char Zyxel model ID (default: derived from --brand or --oem)")
     args = p.parse_args()
@@ -584,69 +652,20 @@ def main():
         return
 
     if args.make_tftp_elf:
-        out = args.output if args.output != "openwrt-vmg8825-b50b-factory.ras.bin" else "vmlinux.elf"
+        out = args.output if args.output is not None else "vmlinux.elf"
         cmd_make_tftp_elf(args.make_tftp_elf, out)
         return
 
     if args.extract_wifi_fw:
         if not args.oem:
-            p.error("--extract-wifi-fw requires --oem <V513_OEM.bin>")
+            p.error("--extract-wifi-fw requires --oem <OEM.bin>")
         cmd_extract_wifi_fw(args.oem, args.extract_wifi_fw)
         return
 
     if not args.openwrt or (not args.oem and not args.cferam):
         p.error("--openwrt and either --oem or --cferam are required (or use --inspect / --extract-wifi-fw)")
 
-    product = "VMG8825-B50B"
-    flashtype = FLASHTYPE_NAND128
-
-    if args.oem:
-        oem_data = open(args.oem, "rb").read()
-        oem_info = parse_vzytoken(oem_data)
-        if oem_info["format"] != "zyxel-ras":
-            sys.exit(f"ERROR: {args.oem} does not have a valid BCM63138 Zyxel vZyToken trailer.")
-        product = oem_info["product"] or product
-        flashtype = oem_info["flashtype"]
-        if args.brand == "wind3":
-            fw_version, model_id = "V5.17(ABLZ.9)C0", "4543"
-        elif args.brand == "generic":
-            fw_version, model_id = "V5.17(ABNY.9)C0", "454A"
-        else:
-            fw_version, model_id = oem_info["fw_version"], oem_info["model_id"]
-        print(f"[1/4] OEM header: product={product} fw_version={fw_version} model_id={model_id} crc_ok={oem_info['crc_ok']} hdr_sum_ok={oem_info.get('hdr_sum_ok')}")
-        if not oem_info["crc_ok"] or not oem_info.get("hdr_sum_ok", True):
-            sys.exit(f"ERROR: {args.oem} failed CRC32/header checksum verification (corrupt download?).")
-
-        oem_files = extract_jffs2_files(oem_data)
-        cferam_names = sorted(k for k in oem_files if re.fullmatch(r"cferam\.\d{3}", k))
-        if not cferam_names:
-            sys.exit(f"ERROR: No cferam.XXX found in {args.oem} bootfs (found: {list(oem_files.keys())})")
-        cferam_name = cferam_names[-1]
-        cferam_bin = oem_files[cferam_name]
-        print(f"[2/4] Extracted {cferam_name} ({len(cferam_bin)} bytes) from OEM firmware")
-    else:
-        if args.brand == "wind3":
-            fw_version, model_id = "V5.17(ABLZ.9)C0", "4543"
-        elif args.brand == "generic":
-            fw_version, model_id = "V5.17(ABNY.9)C0", "454A"
-        else:
-            if not (args.fw_version and args.model_id):
-                p.error("When using --cferam without --oem, specify --brand wind3 or --brand generic (or --fw-version and --model-id)")
-            fw_version, model_id = args.fw_version, args.model_id
-        cferam_bin = open(args.cferam, "rb").read()
-        if len(cferam_bin) < 65536:
-            sys.exit(f"ERROR: {args.cferam} looks too small ({len(cferam_bin)} bytes) to be a valid BCM63138 cferam binary.")
-        print(f"[1/4] Target header: product={product} fw_version={fw_version} model_id={model_id}")
-        print(f"[2/4] Loaded {args.cferam} ({len(cferam_bin)} bytes)")
-
-    if args.product:
-        product = args.product
-    if args.fw_version:
-        fw_version = args.fw_version
-    if args.model_id:
-        model_id = args.model_id
-
-    # Extract OpenWrt vmlinux.lz + UBI rootfs
+    # Extract OpenWrt vmlinux.lz + UBI rootfs early so we can cross-check board identity
     owrt_data = open(args.openwrt, "rb").read()
     owrt_info = parse_vzytoken(owrt_data)
     if owrt_info.get("trailer_len") and not owrt_info.get("crc_ok", True):
@@ -656,8 +675,117 @@ def main():
     if "vmlinux.lz" not in owrt_files:
         sys.exit(f"ERROR: vmlinux.lz not found in {args.openwrt} bootfs (found: {list(owrt_files.keys())})")
     vmlinux_lz = owrt_files["vmlinux.lz"]
+    owrt_board = detect_openwrt_board(vmlinux_lz)
     ubi_off = find_ubi_offset(owrt_payload)
     ubi_data = owrt_payload[ubi_off:]
+
+    oem_info = None
+    oem_product = ""
+    flashtype = FLASHTYPE_NAND128
+
+    if args.oem:
+        oem_data = open(args.oem, "rb").read()
+        oem_info = parse_vzytoken(oem_data)
+        if oem_info["format"] != "zyxel-ras":
+            sys.exit(f"ERROR: {args.oem} does not have a valid BCM63138 Zyxel vZyToken trailer.")
+        if not oem_info["crc_ok"] or not oem_info.get("hdr_sum_ok", True):
+            sys.exit(f"ERROR: {args.oem} failed CRC32/header checksum verification (corrupt download?).")
+        oem_product = oem_info["product"]
+        flashtype = oem_info["flashtype"]
+
+        oem_files = extract_jffs2_files(oem_data)
+        cferam_names = sorted(k for k in oem_files if re.fullmatch(r"cferam\.\d{3}", k))
+        if not cferam_names:
+            sys.exit(f"ERROR: No cferam.XXX found in {args.oem} bootfs (found: {list(oem_files.keys())})")
+        cferam_name = cferam_names[-1]
+        cferam_bin = oem_files[cferam_name]
+        cferam_src_desc = f"Extracted {cferam_name} ({len(cferam_bin)} bytes) from OEM firmware"
+    else:
+        cferam_bin = open(args.cferam, "rb").read()
+        if len(cferam_bin) < 65536:
+            sys.exit(f"ERROR: {args.cferam} looks too small ({len(cferam_bin)} bytes) to be a valid BCM63138 cferam binary.")
+        cferam_src_desc = f"Loaded {args.cferam} ({len(cferam_bin)} bytes)"
+
+    cferam_board = detect_cferam_board(cferam_bin)
+
+    # Fail-closed cross-board safety checks so VMG8825 and VMG8828 parts are never mixed
+    if owrt_board and cferam_board and owrt_board != cferam_board:
+        sys.exit(
+            f"ERROR: Board mismatch between cferam ({cferam_board}) and OpenWrt image ({owrt_board}). "
+            "Use the matching OpenWrt image and cferam/OEM binary for your router model."
+        )
+    if oem_product in ("VMG8825-B50B", "VMG8828-B50B"):
+        if owrt_board and oem_product != owrt_board:
+            sys.exit(
+                f"ERROR: Board mismatch between OEM firmware ({oem_product}) and OpenWrt image ({owrt_board}). "
+                "Download/select the matching image for your router model."
+            )
+        if cferam_board and oem_product != cferam_board:
+            sys.exit(
+                f"ERROR: Board mismatch between OEM header ({oem_product}) and embedded cferam ({cferam_board})."
+            )
+
+    if oem_product in ("VMG8825-B50B", "VMG8828-B50B"):
+        detected_board = oem_product
+    elif cferam_board:
+        detected_board = cferam_board
+    elif owrt_board:
+        detected_board = owrt_board
+    else:
+        detected_board = "VMG8825-B50B"
+
+    if args.brand == "vmg8828":
+        if detected_board == "VMG8825-B50B" and not args.product:
+            sys.exit("ERROR: --brand vmg8828 cannot be used with VMG8825-B50B inputs.")
+        product, fw_version, model_id = "VMG8828-B50B", "V5.17(ABRF.0)b9", "4556"
+    elif args.brand == "wind3":
+        if detected_board == "VMG8828-B50B":
+            print("[INFO] Detected VMG8828-B50B — using WindTre VMG8828 header (ABRF / 4556).")
+            product, fw_version, model_id = "VMG8828-B50B", "V5.17(ABRF.0)b9", "4556"
+        else:
+            product, fw_version, model_id = "VMG8825-B50B", "V5.17(ABLZ.9)C0", "4543"
+    elif args.brand == "generic":
+        if detected_board == "VMG8828-B50B" and not (args.fw_version and args.model_id):
+            sys.exit(
+                "ERROR: VMG8828-B50B has no generic ABNY/454A variant (all VMG8828-B50B units use ABRF / 4556, "
+                "even community nobrand builds). Use --brand auto or --brand vmg8828."
+            )
+        product, fw_version, model_id = "VMG8825-B50B", "V5.17(ABNY.9)C0", "454A"
+    else:  # auto
+        if args.oem:
+            product = oem_product or detected_board
+            fw_version, model_id = oem_info["fw_version"], oem_info["model_id"]
+        elif args.fw_version and args.model_id:
+            product, fw_version, model_id = detected_board, args.fw_version, args.model_id
+        elif detected_board == "VMG8828-B50B":
+            product, fw_version, model_id = "VMG8828-B50B", "V5.17(ABRF.0)b9", "4556"
+        else:
+            p.error(
+                "When using --cferam without --oem on VMG8825-B50B, specify --brand wind3 or --brand generic "
+                "(or --fw-version and --model-id)"
+            )
+
+    if args.product:
+        product = args.product
+    if args.fw_version:
+        fw_version = args.fw_version
+    if args.model_id:
+        model_id = args.model_id
+
+    if owrt_board and product in ("VMG8825-B50B", "VMG8828-B50B") and product != owrt_board:
+        sys.exit(
+            f"ERROR: Target product ({product}) does not match OpenWrt image board ({owrt_board})."
+        )
+
+    out_path = args.output
+    if out_path is None:
+        out_path = "openwrt-vmg8828-b50b-factory.ras.bin" if product == "VMG8828-B50B" else "openwrt-vmg8825-b50b-factory.ras.bin"
+
+    if args.oem:
+        print(f"[1/4] OEM header: product={product} fw_version={fw_version} model_id={model_id} crc_ok={oem_info['crc_ok']} hdr_sum_ok={oem_info.get('hdr_sum_ok')}")
+    else:
+        print(f"[1/4] Target header: product={product} fw_version={fw_version} model_id={model_id}")
+    print(f"[2/4] {cferam_src_desc}")
     print(f"[3/4] Extracted OpenWrt vmlinux.lz ({len(vmlinux_lz)} bytes) + UBI rootfs ({len(ubi_data)} bytes)")
 
     # Assemble fresh 8 MiB JFFS2 bootfs + UBI + Zyxel vZyToken
@@ -677,11 +805,11 @@ def main():
         kernel_data=bootfs,
         rootfs_data=ubi_data,
     )
-    with open(args.output, "wb") as f:
+    with open(out_path, "wb") as f:
         f.write(merged)
         f.write(trailer)
 
-    print(f"[4/4] Wrote {args.output} ({len(merged) + len(trailer)} bytes) — ready for Zyxel Web GUI upload!")
+    print(f"[4/4] Wrote {out_path} ({len(merged) + len(trailer)} bytes) — ready for Zyxel Web GUI upload!")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 4d000
 #
-# Zyxel VMG8825-B50B SSH Backup & Preparation Helper
+# Zyxel VMG8825-B50B & VMG8828-B50B SSH Backup & Preparation Helper
 #
 # For users who ALREADY have SSH access to their router (either root/supervisor
 # shell on stock Zyxel OEM firmware, or root SSH on OpenWrt).
@@ -20,7 +20,7 @@
 #   unlock-gui [user@host]
 #     For stock Zyxel OEM firmware with supervisor/root shell: disables
 #     cross-brand FWID/Model checks (`zycli fwidcheck off`, `zycli modelcheck off`)
-#     so the Zyxel Web GUI accepts either ABLZ or ABNY headers.
+#     so the Zyxel Web GUI accepts either ABLZ, ABNY, or ABRF headers.
 
 set -euo pipefail
 
@@ -167,10 +167,16 @@ backup)
 	if [ -s "$OUTDIR/cferam_router.bin" ]; then
 		echo ""
 		echo "Next step — assemble your Web-GUI-flashable OpenWrt .ras.bin:"
+		echo "  # For VMG8825-B50B (WindTre ABLZ/4543 or Generic ABNY/454A):"
 		echo "  python3 scripts/vmg8825_factory_builder.py \\"
 		echo "    --cferam $OUTDIR/cferam_router.bin \\"
 		echo "    --openwrt openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin \\"
 		echo "    --brand wind3   # or --brand generic for unbranded ABNY units"
+		echo "  # Or for VMG8828-B50B (WindTre ABRF/4556):"
+		echo "  python3 scripts/vmg8825_factory_builder.py \\"
+		echo "    --cferam $OUTDIR/cferam_router.bin \\"
+		echo "    --openwrt openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-squashfs.bin \\"
+		echo "    --brand vmg8828"
 	fi
 	;;
 

@@ -45,7 +45,7 @@ Mainline **OpenWrt (Linux 6.18)** port for the **Zyxel VMG8825-B50B** (also wide
 | Feature | Status | Notes |
 | :--- | :---: | :--- |
 | **Native Persistent NAND Boot** | Working | Dual-bank `ofpart_bcm4908` (`bootfs` + UBI `rootfs` + 142 MiB UBIFS `/overlay`) |
-| **Zero-Serial Web GUI Install** | Working | Tested live on WindTre `ABLZ` (`4543`) and Generic `ABNY` (`454A`) |
+| **Zero-Serial Web GUI Install** | Working | Tested live on VMG8825 WindTre `ABLZ` (`4543`) & Generic `ABNY` (`454A`); supports VMG8828 `ABRF` (`4556`) |
 | **Live OpenWrt Upgrades (`sysupgrade`)** | Working | Preserves `/etc/config`, SSH keys, and `cferam.XXX` automatically |
 | **2-Click Return to Stock Zyxel OEM** | Working | Flash any official Zyxel `.bin` directly from LuCI (`platform.sh` handles JFFS2 + `cferam` while leaving your stock `/data` config untouched) |
 | **Gigabit LAN / WAN Routing + NAT** | Working | **940+ Mbps** line-rate via 4-Core Runner HW NAT (`~6–7%` CPU); supports 802.1Q single/double VLANs, Bridge VLAN Filtering, PPPoE (incl. RFC 4638 MTU 1500), and IPv6/NAT66 |
@@ -120,6 +120,13 @@ All benchmarks were measured on real VMG8825-B50B hardware (Linux 6.18.60, 4-cor
      --brand generic \
      -o openwrt-vmg8825-factory.ras.bin
 
+   # For VMG8828-B50B (WindTre / nobrand ABRF / 4556 — use the VMG8828 OpenWrt image):
+   python3 scripts/vmg8825_factory_builder.py \
+     --oem /path/to/official_zyxel_vmg8828.bin \
+     --openwrt openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-squashfs.bin \
+     --brand vmg8828 \
+     -o openwrt-vmg8828-factory.ras.bin
+
    # For forum debrand mods (Takuya, nontiseguo, desigabri — omits --brand to copy mod header;
    # if you only have an official Zyxel .bin like V513ABNY2C0.bin for an ABNY-on-WindTre mod,
    # pass --fw-version "V5.17(ABNY.9)C0" --model-id 4543 instead):
@@ -152,7 +159,7 @@ All benchmarks were measured on real VMG8825-B50B hardware (Linux 6.18.60, 4-cor
 
 ## How You Can Help
 
-- **Test & Report Issues:** Open an Issue with your hardware variant (`ABLZ` / `ABNY`), kernel log (`dmesg`), and reproduction steps.
+- **Test & Report Issues:** Open an Issue with your hardware model/variant (`ABLZ` / `ABNY` / `ABRF`), kernel log (`dmesg`), and reproduction steps.
 - **SFP SerDes Bring-Up:** Help bring up the BCM63138 SFP SerDes link (see [docs/CONTRIBUTING_AND_PORTING.md](docs/CONTRIBUTING_AND_PORTING.md)).
 - **Upstream OpenWrt Support:** Help clean up and submit `bcm63xx_arm` patches toward mainline `openwrt/openwrt`.
 - **Port Sibling BCM63138 Routers:** Reuse this `bcm63xx_arm` target + 4-core Runner HW NAT driver for other BCM63138 routers (Sercomm WD300, Technicolor DGA4130/DGA4132, Netgear D7000).

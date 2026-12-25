@@ -49,7 +49,6 @@ they are separate calibration patches, not duplicates.
 
 ## Caveats
 
-- The two kernel addresses used to find the patch lists are specific to stock **V5.17** for this
-  model. Another firmware fails the `devid` assertion instead of producing a wrong file.
+- The two kernel addresses (`0xC04FC41C` / `0xC04FBDC0`) and `dhd.ko` field offsets have been verified identical across Zyxel `VMG8828-B50B` **`V5.13(ABRF.0)b5`**, **`V5.16(ABRF.0)b4`**, and **`V5.17(ABRF.0)b4`** (all Broadcom SDK `4.16L.05` / Linux `3.4.11`), producing byte-identical output. Any unknown firmware whose layout differs fails the `devid` assertion instead of producing a wrong file.
 - The result is calibration for `BCM43664/4` with this board's FEM and antenna configuration; it
   is not portable to other BCM43664 designs.
