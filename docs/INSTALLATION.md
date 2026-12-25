@@ -66,15 +66,17 @@ differing in ~397/590 words). Without it the radios work but run uncalibrated â€
 
 That data derives from Zyxel firmware and carries per-unit MACs, so it is **not** shipped in
 this repository or in releases. Generate it from your own stock firmware with
-[`scripts/vmg8828-calibration/`](../scripts/vmg8828-calibration/README.md):
+[`scripts/vmg8828_calibration.py`](../scripts/vmg8828_calibration.py)
+([README](../scripts/vmg8828-calibration-README.md)):
 
 ```sh
-VMG_KO=dhd.ko VMG_MAP=bcm43664_map.bin VMG_KERNEL=stockkernel.bin \
-VMG_OUT=brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt python3 mk2.py
+python3 scripts/vmg8828_calibration.py \
+    --ko dhd.ko --map bcm43664_map.bin --kernel stockkernel.bin \
+    -o brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt
 ```
 
 Install the result as `/lib/firmware/brcm/brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` and
-re-probe the radios. Leave `VMG_MAC_5G`/`VMG_MAC_2G` unset so MACs keep coming from `cferom`.
+re-probe the radios. Leave `--mac-5g`/`--mac-2g` out so MACs keep coming from `cferom`.
 
 ## 3. Best-Practice Backup Procedure (Do Not Skip!)
 
