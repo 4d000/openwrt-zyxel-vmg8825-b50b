@@ -29,7 +29,7 @@ platform_prepare_bcm4908img() {
 		product=$(get_content "$src" $((size - 1004)) 12)
 		if [ "$wfi_ver" = "00005732" ] && [ "$chip_id" = "00063138" ]; then
 			case "$product" in
-				VMG8825-B50B*)
+				VMG8825-B50B*|VMG8828-B50B*)
 					BCM63138_FW_FORMAT="zyxel-ras"
 					head -c $((size - 1004)) "$src" > "$dst"
 					return 0
@@ -178,7 +178,7 @@ platform_check_image() {
 	rm -f "$tmp"
 
 	if ! platform_prepare_bcm4908img "$1" "$tmp"; then
-		echo "Invalid image: expected BCM63138 bcm4908img or Zyxel VMG8825-B50B RAS/OEM firmware." >&2
+		echo "Invalid image: expected BCM63138 bcm4908img or Zyxel VMG8825-B50B / VMG8828-B50B RAS/OEM firmware." >&2
 		rm -f "$tmp"
 		return 1
 	fi
