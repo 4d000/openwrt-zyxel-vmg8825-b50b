@@ -8,8 +8,9 @@
 
 set -u
 
+MODEL=$(cat /tmp/sysinfo/model 2>/dev/null || echo "Zyxel VMG8825-B50B")
 echo "================================================================"
-echo " Zyxel VMG8825-B50B OpenWrt Diagnostic Report"
+echo " ${MODEL} OpenWrt Diagnostic Report"
 echo "================================================================"
 
 echo ""

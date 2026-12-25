@@ -574,6 +574,7 @@ def main():
     p.add_argument("-o", "--output", default="openwrt-vmg8825-b50b-factory.ras.bin", help="Output file path")
     p.add_argument("--brand", choices=["auto", "wind3", "generic"], default="auto",
                    help="Target router brand header: auto (copy from --oem), wind3 (ABLZ / 4543), or generic (ABNY / 454A)")
+    p.add_argument("--product", help="Override Zyxel product name (default: copied from --oem, or VMG8825-B50B with --cferam)")
     p.add_argument("--fw-version", help="Override Zyxel fw-version string (default: derived from --brand or --oem)")
     p.add_argument("--model-id", help="Override 4-hex-char Zyxel model ID (default: derived from --brand or --oem)")
     args = p.parse_args()
@@ -638,6 +639,8 @@ def main():
         print(f"[1/4] Target header: product={product} fw_version={fw_version} model_id={model_id}")
         print(f"[2/4] Loaded {args.cferam} ({len(cferam_bin)} bytes)")
 
+    if args.product:
+        product = args.product
     if args.fw_version:
         fw_version = args.fw_version
     if args.model_id:

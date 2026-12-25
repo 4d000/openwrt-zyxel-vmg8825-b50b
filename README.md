@@ -6,7 +6,7 @@
 
 Mainline **OpenWrt (Linux 6.18)** port for the **Zyxel VMG8825-B50B** (also widely sold in Italy as the **WindTre Home&Life HUB**), powered by the Broadcom **BCM63138** dual-core ARM Cortex-A9 SoC.
 
-> **Sibling Board Support (`Zyxel VMG8828-B50B`):** Source-level support for the AC2600 sibling **VMG8828-B50B** (contributed by `@olii`) is also included (`./build.sh --device vmg8828-b50b`; see [docs/INSTALLATION.md](docs/INSTALLATION.md#vmg8828-b50b-the-board-calibration-file) and [scripts/vmg8828-calibration-README.md](scripts/vmg8828-calibration-README.md)). Pre-built releases currently target **VMG8825-B50B**.
+> **Sibling Board Support (`Zyxel VMG8828-B50B`):** Support for the AC2600 sibling **VMG8828-B50B** (contributed by `@olii`) is also included (`./build.sh --device vmg8828-b50b`; see [docs/INSTALLATION.md](docs/INSTALLATION.md#vmg8828-b50b-the-board-calibration-file) and [scripts/vmg8828-calibration-README.md](scripts/vmg8828-calibration-README.md)). Pre-built releases include both boards starting with the next release after `v2026.11-r10`.
 
 > **100% Legal & Open Source:** This repository contains **zero proprietary Zyxel or Broadcom closed-source binaries** (no `cferam`, no OEM Wi-Fi blobs, no private calibration dumps). Public releases use official `linux-firmware` for Wi-Fi and include an open-source zero-dependency Python tool (`scripts/vmg8825_factory_builder.py`) so you assemble your first-time Web GUI installer locally using your **own** router's `cferam` or official Zyxel firmware. Every future OpenWrt upgrade preserves your router's `cferam` automatically.
 

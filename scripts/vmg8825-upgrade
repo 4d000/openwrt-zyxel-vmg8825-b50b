@@ -11,16 +11,18 @@
 
 set -eu
 
-# This updater only knows the VMG8825-B50B image name; refuse elsewhere so a
-# VMG8828 user cannot cross-flash a VMG8825 build.
-[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "zyxel,vmg8825-b50b" ] || {
-	echo "vmg8825-upgrade: this tool only supports the Zyxel VMG8825-B50B." >&2
-	exit 1
-}
+BOARD=$(cat /tmp/sysinfo/board_name 2>/dev/null || true)
+case "$BOARD" in
+	zyxel,vmg8825-b50b) IMG_NAME="openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin" ;;
+	zyxel,vmg8828-b50b) IMG_NAME="openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-squashfs.bin" ;;
+	*)
+		echo "vmg8825-upgrade: unsupported board '${BOARD:-unknown}'." >&2
+		exit 1
+		;;
+esac
 
 REPO="${VMG8825_REPO:-4d000/openwrt-zyxel-vmg8825-b50b}"
 API_URL="https://api.github.com/repos/${REPO}/releases/latest"
-IMG_NAME="openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin"
 PKG_LIST="/etc/vmg8825-user-packages.list"
 TMP_DIR="/tmp/vmg8825-upgrade"
 CHECK_ONLY=0

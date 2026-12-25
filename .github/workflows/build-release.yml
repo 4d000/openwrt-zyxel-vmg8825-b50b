@@ -87,7 +87,7 @@ jobs:
             openwrt-src/staging_dir/host
             openwrt-src/staging_dir/hostpkg
             ~/.ccache
-          key: openwrt-vmg8825-${{ inputs.openwrt_ref || env.OPENWRT_COMMIT }}-${{ hashFiles('openwrt-overlay/target/linux/bcm63xx_arm/vmg8825-b50b.diffconfig', 'openwrt-overlay/target/linux/bcm63xx_arm/config-6.18') }}
+          key: openwrt-vmg8825-${{ inputs.openwrt_ref || env.OPENWRT_COMMIT }}-${{ hashFiles('openwrt-overlay/target/linux/bcm63xx_arm/vmg8825-b50b.diffconfig', 'openwrt-overlay/target/linux/bcm63xx_arm/vmg8828-b50b.diffconfig', 'openwrt-overlay/target/linux/bcm63xx_arm/config-6.18') }}
           restore-keys: |
             openwrt-vmg8825-${{ inputs.openwrt_ref || env.OPENWRT_COMMIT }}-
 
@@ -109,8 +109,14 @@ jobs:
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          cp target/linux/bcm63xx_arm/vmg8825-b50b.diffconfig .config
-          echo "CONFIG_CCACHE=y" >> .config
+          sed '/^CONFIG_TARGET_bcm63xx_arm_generic_DEVICE_zyxel_vmg8825-b50b=y$/d' target/linux/bcm63xx_arm/vmg8825-b50b.diffconfig > .config
+          cat <<'EOF' >> .config
+          CONFIG_TARGET_MULTI_PROFILE=y
+          CONFIG_TARGET_PER_DEVICE_ROOTFS=y
+          CONFIG_TARGET_DEVICE_bcm63xx_arm_generic_DEVICE_zyxel_vmg8825-b50b=y
+          CONFIG_TARGET_DEVICE_bcm63xx_arm_generic_DEVICE_zyxel_vmg8828-b50b=y
+          CONFIG_CCACHE=y
+          EOF
           if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.build_all_kmods }}" = "true" ]; then
             echo "Enabling CONFIG_ALL_KMODS=y and CONFIG_ALL_NONSHARED=y for complete GitHub Pages target feed"
             echo "CONFIG_ALL_KMODS=y" >> .config
@@ -150,11 +156,14 @@ jobs:
           OUT="openwrt-src/bin/targets/bcm63xx_arm/generic"
           cp "$OUT"/openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin release-artifacts/
           cp "$OUT"/openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-initramfs.bin release-artifacts/
-          cp "$OUT"/openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b.manifest release-artifacts/ || true
+          cp "$OUT"/openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-squashfs.bin release-artifacts/
+          cp "$OUT"/openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-initramfs.bin release-artifacts/
+          cp "$OUT"/*.manifest release-artifacts/ || true
           cp scripts/vmg8825_factory_builder.py release-artifacts/
           cp scripts/vmg8825_ssh_backup_and_install.sh release-artifacts/
           cp scripts/vmg8825_mrd_info.py release-artifacts/
-          (cd release-artifacts && sha256sum openwrt-* vmg8825_* > sha256sums)
+          cp scripts/vmg8828_calibration.py release-artifacts/
+          (cd release-artifacts && sha256sum openwrt-* vmg8825_* vmg8828_* > sha256sums)
 
           # Stage kmod-* apk feed for GitHub Pages
           cp -a "$OUT/packages/." pages-site/targets/bcm63xx_arm/generic/packages/
@@ -163,9 +172,9 @@ jobs:
           fi
           cat > pages-site/index.html <<'HTML'
           <!doctype html>
-          <html><head><meta charset="utf-8"><title>OpenWrt Zyxel VMG8825-B50B kmod Feed</title></head>
+          <html><head><meta charset="utf-8"><title>OpenWrt Zyxel VMG8825-B50B &amp; VMG8828-B50B kmod Feed</title></head>
           <body>
-          <h1>OpenWrt Zyxel VMG8825-B50B (bcm63xx_arm) Kernel Module Feed</h1>
+          <h1>OpenWrt Zyxel VMG8825-B50B &amp; VMG8828-B50B (bcm63xx_arm) Kernel Module Feed</h1>
           <p>Target apk repository: <code>targets/bcm63xx_arm/generic/packages/packages.adb</code></p>
           <p>Public signing key: <a href="public-key.pem">public-key.pem</a></p>
           <p>Setup guide: <a href="https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/blob/main/docs/PACKAGES_AND_UPDATES.md">PACKAGES_AND_UPDATES.md</a></p>
@@ -190,17 +199,17 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.value }}
-          name: "OpenWrt Zyxel VMG8825-B50B (${{ steps.tag.outputs.value }})"
+          name: "OpenWrt Zyxel VMG8825-B50B & VMG8828-B50B (${{ steps.tag.outputs.value }})"
           generate_release_notes: true
           files: |
             release-artifacts/*
           body: |
-            ## OpenWrt (Linux 6.18) for Zyxel VMG8825-B50B (BCM63138)
+            ## OpenWrt (Linux 6.18) for Zyxel VMG8825-B50B & VMG8828-B50B (BCM63138)
 
-            **100% Legal Distribution:** This release contains **zero proprietary Zyxel/Broadcom blobs** (`cferam` is not included; Wi-Fi uses official `linux-firmware`).
+            **100% Legal Distribution:** This release contains **zero proprietary Zyxel/Broadcom blobs** (`cferam` is not included; Wi-Fi uses official `linux-firmware` unless locally extracted).
 
-            - **First-time install from stock Zyxel Web GUI:** Download `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` and `vmg8825_factory_builder.py`, then follow [docs/INSTALLATION.md](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/blob/main/docs/INSTALLATION.md).
-            - **Upgrading an existing OpenWrt VMG8825-B50B:** Upload `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` directly in LuCI (*System → Backup / Flash Firmware*) or run `vmg8825-upgrade` via SSH — your device's own `cferam.XXX` is preserved automatically.
+            - **First-time install from stock Zyxel Web GUI:** Download your board's `openwrt-bcm63xx_arm-generic-zyxel_vmg882*-b50b-squashfs.bin` and `vmg8825_factory_builder.py`, then follow [docs/INSTALLATION.md](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/blob/main/docs/INSTALLATION.md) (for VMG8828-B50B, also see `vmg8828_calibration.py`).
+            - **Upgrading an existing OpenWrt VMG8825-B50B / VMG8828-B50B:** Upload your board's `squashfs.bin` in LuCI (*System → Backup / Flash Firmware*) or run `vmg8825-upgrade` via SSH — your device's own `cferam.XXX` is preserved automatically.
             - **Packages & `kmod-*` feed:** Pre-configured out of the box (see [docs/PACKAGES_AND_UPDATES.md](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/blob/main/docs/PACKAGES_AND_UPDATES.md)).
 
       - name: Upload GitHub Pages artifact (kmod-* apk feed)
