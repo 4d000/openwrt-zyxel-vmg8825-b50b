@@ -6,7 +6,7 @@ This guide explains how package installation (`apk`), the custom GitHub Pages ke
 
 ## 1. How OpenWrt Packages Work on `bcm63xx_arm`
 
-Modern OpenWrt snapshots use **`apk`** (Alpine Package Keeper) instead of legacy `opkg`. On the Zyxel VMG8825-B50B, packages come from **two sources**:
+Modern OpenWrt snapshots use **`apk`** (Alpine Package Keeper) instead of legacy `opkg`. On the Zyxel VMG8825-B50B & VMG8828-B50B, packages come from **two sources**:
 
 | Package Type | Examples | Source | Works Out of the Box? |
 | :--- | :--- | :--- | :---: |
@@ -108,7 +108,7 @@ vmg8825-upgrade --no-save
 *(Fork maintainers: run `VMG8825_REPO=youruser/yourrepo vmg8825-upgrade` to pull from your fork.)*
 
 ### Option 2 — LuCI Web Interface
-1. Download `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` from **[Releases](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/releases)** and verify it against `sha256sums`.
+1. Download your exact board's image (`openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` **or** `openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-squashfs.bin`) from **[Releases](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/releases)** and verify it against `sha256sums`. *(CLI `vmg8825-upgrade` detects the running board model automatically.)*
 2. In LuCI, go to **System → Backup / Flash Firmware → Flash new firmware image**.
 3. Upload the `.bin`, leave *"Keep settings"* checked, and click **Continue**.
 

@@ -62,8 +62,10 @@ python3 scripts/vmg8825_factory_builder.py --inspect firmware.bin
 ### PCIe Devices
 | PCIe Bus | Chip (`VMG8825-B50B` / `VMG8828-B50B`) | Band / Specs | Driver | NVRAM File |
 | :--- | :--- | :--- | :--- | :--- |
-| `0000:01:00.0` (`pcie0`) | Broadcom **BCM43664** (`14e4:4365`) | 5 GHz 4×4:4 802.11ac Wave 2 *(or 2.4 GHz on VMG8828)* | `brcmfmac` (`DHDHDR`) | `brcmfmac4366c-pcie.zyxel,vmg8825-b50b.txt` / `brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` |
-| `0001:01:00.0` (`pcie1`) | **BCM43602** (`14e4:aa52`, VMG8825) / **BCM43664** (VMG8828) | 2.4 GHz 3×3:3 N (VMG8825) / 5 GHz 4×4:4 AC (VMG8828) | `brcmfmac` | `brcmfmac43602-pcie.zyxel,vmg8825-b50b.txt` / `brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` |
+| `0000:01:00.0` (`pcie0`) | Broadcom **BCM43664** (`14e4:4365`) | 5 GHz 4×4:4 802.11ac Wave 2 (`devid=0x43c5` on VMG8828) | `brcmfmac` (`DHDHDR`) | `brcmfmac4366c-pcie.zyxel,vmg8825-b50b.txt` / `brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` |
+| `0001:01:00.0` (`pcie1`) | **BCM43602** (`14e4:aa52`, VMG8825) / **BCM43664** (VMG8828) | 2.4 GHz 3×3:3 N (VMG8825) / 2.4 GHz 4×4:4 N (`devid=0x43c4`, VMG8828) | `brcmfmac` | `brcmfmac43602-pcie.zyxel,vmg8825-b50b.txt` / `brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` |
+
+*(Note on VMG8828-B50B: `0000:01:00.0` is `devid=0x43c5` (5 GHz, configured as `radio1` in `99-vmg8828-wifi`) and `0001:01:00.0` is `devid=0x43c4` (2.4 GHz, configured as `radio0` in `99-vmg8828-wifi`).)*
 
 ### Ethernet Switch (`bcm_sf2` DSA)
 | Switch Port | Linux Interface | PHY | Notes |

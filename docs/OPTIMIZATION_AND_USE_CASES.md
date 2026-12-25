@@ -1,6 +1,6 @@
 # Optimization, Tuning & Use Cases
 
-With **512 MiB DDR3 RAM**, **142 MiB writable UBIFS NAND**, a **dual-core 1.0 GHz Cortex-A9 CPU**, a **4-core Runner hardware NAT engine**, **5× Gigabit DSA Ethernet ports**, **AC2200 dual-band Wi-Fi**, and **USB 3.0**, the Zyxel VMG8825-B50B running OpenWrt goes far beyond a basic ISP router.
+With **512 MiB DDR3 RAM**, **142 MiB writable UBIFS NAND**, a **dual-core 1.0 GHz Cortex-A9 CPU**, a **4-core Runner hardware NAT engine**, **5× Gigabit DSA Ethernet ports**, **dual-band Wi-Fi** (AC2200 on `VMG8825-B50B`; AC2600 dual `BCM43664` on `VMG8828-B50B`), and **USB 3.0**, both Zyxel BCM63138 routers running OpenWrt go far beyond a basic ISP gateway.
 
 ---
 
@@ -8,22 +8,23 @@ With **512 MiB DDR3 RAM**, **142 MiB writable UBIFS NAND**, a **dual-core 1.0 GH
 
 ### Recommended Default Wi-Fi Settings
 - **Country Code:** Always set your real regulatory country code (e.g. `IT`, `DE`, `US`) in **Network → Wireless → Advanced Settings**.
-- **5 GHz (`radio0` / BCM43664 4×4 AC):**
-  - Width: `80 MHz`, Channel: `36` (non-DFS) or `100` (DFS, higher TX power in EU/ETSI).
+- **5 GHz (BCM43664 4×4 AC — `radio0` on VMG8825, `radio1` on VMG8828 `0000:01:00.0`):**
+  - Width: `80 MHz`, Channel: `36` (non-DFS) or `100` (DFS, higher TX power in EU/ETSI — requires CLM-enabled firmware).
   - Security: **WPA2-PSK (CCMP)** with optional **802.11w Management Frame Protection = Optional** (`ieee80211w='1'`).
   - *Note on WPA3:* Neither BCM43664 nor BCM43602 FullMAC firmware supports WPA3-SAE in AP mode (even Zyxel stock `V5.17` lacks AP SAE). Do not select WPA3-SAE in LuCI.
-- **2.4 GHz (`radio1` / BCM43602 3×3 N):**
+- **2.4 GHz (`radio1` BCM43602 3×3 N on VMG8825 / `radio0` BCM43664 4×4 N on VMG8828 `0001:01:00.0`):**
   - Width: `20 MHz` (best compatibility in crowded neighborhoods) or `40 MHz` (up to ~195 Mbps).
   - Channel: `1`, `6`, or `11`.
+  - *VMG8828-B50B calibration note:* Both BCM43664 radios on VMG8828 lack SPROM/OTP data; generate `/lib/firmware/brcm/brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` with [`scripts/vmg8828_calibration.py`](../scripts/vmg8828_calibration.py) so 2.4 GHz runs at full calibrated TX power.
 
 ### Tested Wi-Fi Radio Firmware Matrix & Recommendation
 Both radios use the mainline Linux 6.18 **`brcmfmac`** driver (with our `DHDHDR` TX cache-sync fast-path and inline RX optimizations). Because Broadcom FullMAC chips execute their Wi-Fi stack inside a radio firmware blob, the firmware version you load makes a big difference:
 
-| Firmware Source | 5 GHz (`BCM43664/4`) | 2.4 GHz (`BCM43602/3`) | Embedded CLM | Verdict & Measured Performance |
+| Firmware Source | `4366c0` (`BCM43664/4`) | `43602a3` (`BCM43602/3`, VMG8825 only) | Embedded CLM | Verdict & Measured Performance |
 | :--- | :--- | :--- | :---: | :--- |
-| **VMG8825 `V5.13` (`ABLZ` / `ABNY`) — Recommended** | `10.10.122.26` (`Mar 11 2020`, `FWID 01-e44e82f8`) | `7.76.6` (`Mar 4 2020`, `FWID 01-96c2ecb7`) | **Yes** | **Best choice:** Newest CLM-enabled build (`Mar 2020`), `DHDHDR` on both radios. 5 GHz: `~446–551 Mbps` 1× DL, `~536–579 Mbps` 4× DL, **`560–625 Mbps`** UL. 2.4 GHz: **`109–116 Mbps`** (20 MHz) / **`152–195 Mbps`** (40 MHz). |
-| **Upstream `linux-firmware`** *(Built-in legal default)* | `10.28.2` (`Nov 5 2018`) | `7.35.177` (`43602a1`) | Yes (5 GHz) | **5 GHz works out of the box** (`~427–515 Mbps`). **2.4 GHz does not initialize** (`linux-firmware` only ships `43602a1`, not `43602a3`). |
-| **VMG8828 `V5.16` / `V5.17` (`ABRF`)** | `10.10.122.26` (`Sep 26 2019`, `FWID 01-bedadec5`) | `7.76.6` (`Aug 7 2019`, `FWID 01-1ead2e79`) | Yes | Works on both radios (5 GHz tied at `~462–638 Mbps`), but the blobs are actually **6–7 months older** than VMG8825 `V5.13` and 2.4 GHz DL dropped to `~46–58 Mbps` (`72.2M` TX PHY). Prefer VMG8825 `V5.13` (`Mar 2020`). |
+| **VMG8825 `V5.13` (`ABLZ` / `ABNY`) — Recommended** | `10.10.122.26` (`Mar 11 2020`, `FWID 01-e44e82f8`) | `7.76.6` (`Mar 4 2020`, `FWID 01-96c2ecb7`) | **Yes** | **Best choice:** Newest CLM-enabled build (`Mar 2020`), `DHDHDR` on both radios. VMG8825 5 GHz: `~446–551 Mbps` 1× DL, `~536–579 Mbps` 4× DL, **`560–625 Mbps`** UL; 2.4 GHz: **`109–116 Mbps`** (20 MHz) / **`152–195 Mbps`** (40 MHz). |
+| **Upstream `linux-firmware`** *(Built-in legal default)* | `10.28.2` (`Nov 5 2018`) | `7.35.177` (`43602a1`) | Yes (`4366c0`) | **5 GHz works out of the box** (`~427–515 Mbps`); on VMG8828 both bands work (`4366c0`). **VMG8825 2.4 GHz does not initialize** (`linux-firmware` only ships `43602a1`, not `43602a3`). |
+| **VMG8828 `V5.13` / `V5.16` / `V5.17` (`ABRF`)** | `10.10.122.26` (`Mar 11 2020` on `5.13`; `Sep 26 2019` on `5.16`/`5.17`) | *(not used on VMG8828)* | **Yes** | **All** VMG8828 `ABRF` releases keep embedded CLM (`vmg8825-extract-wifi-fw` extracts `4366c0` cleanly even from `5.17`). Prefer `Mar 2020` (`5.13`) over `Sep 2019` (`5.16`/`5.17`) if choosing manually. |
 | **VMG8825 `V5.17` (`ABNY` / `ABLZ` / `Takuya`)** | `10.10.131.4201` | `7.97.1` | **No (`-noclminc` / CLM-less)** | **Incompatible with standalone `brcmfmac`:** fails with `-52 BCME_BADCHAN` (requires Broadcom's proprietary `dhd.ko` CLM loader). Automatically skipped by our extractor tools. |
 
 ### Extracting the Recommended March 2020 `V5.13` Wi-Fi Blobs
