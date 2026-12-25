@@ -15,6 +15,7 @@
 #   uci set wireless.radio0.disabled='0'
 #   uci set wireless.radio1.disabled='0'
 #   uci commit wireless && wifi
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "zyxel,vmg8828-b50b" ] || exit 0
 [ -f /etc/config/wireless ] && exit 0
 
 cat > /etc/config/wireless <<'EOF'

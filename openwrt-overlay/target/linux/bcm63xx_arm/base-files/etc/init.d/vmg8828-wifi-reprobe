@@ -1,0 +1,41 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Zyxel VMG8828-B50B: both BCM43664 radios occasionally fail to attach at cold boot
+# (brcmf_attach: dongle is not responding, err=-5). Reloading an idle device always
+# succeeds, so this re-probes whichever PHY is missing, one device at a time.
+#
+# Only runs on the VMG8828: on a VMG8825 the 0001:01:00.0 device intentionally has no
+# ieee80211 node when the OEM blobs are absent, and this would sit in a retry loop.
+
+START=99
+STOP=10
+USE_PROCD=0
+
+start() {
+	[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "zyxel,vmg8828-b50b" ] || return 0
+
+	(
+		DIR=/sys/bus/pci/drivers/brcmfmac
+		reprobed=
+
+		for dev in 0000:01:00.0 0001:01:00.0; do
+			for try in 1 2 3; do
+				[ -n "$(ls /sys/bus/pci/devices/$dev/ieee80211 2>/dev/null)" ] && break
+
+				logger -t wifi-reprobe "$dev missing, re-probing (try $try)"
+				[ -e "$DIR/$dev" ] && echo "$dev" > "$DIR/unbind"
+				sleep 3
+				echo "$dev" > "$DIR/bind"
+				sleep 8
+				reprobed=1
+			done
+		done
+
+		[ -n "$reprobed" ] && wifi
+	) </dev/null >/dev/null 2>&1 &
+}
+
+stop() {
+	:
+}
