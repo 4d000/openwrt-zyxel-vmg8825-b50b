@@ -15,7 +15,17 @@ radios run uncalibrated — measured **~10 dB weaker on 2.4 GHz** on this hardwa
 firmware. It is not shipped here because the result derives from Zyxel firmware and, if MACs are
 included, from one unit's identity.
 
-## Inputs (all from your own device)
+## Usage
+
+### Option 1 — Directly from a VMG8828-B50B OEM `.bin` (Recommended, Zero Extra Tools)
+
+```sh
+python3 vmg8828_calibration.py \
+    --oem /path/to/vmg8828_oem_abrf.bin \
+    -o    brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt
+```
+
+### Option 2 — From Pre-Extracted Stock Files
 
 | Input | Where it comes from |
 |---|---|
@@ -23,9 +33,7 @@ included, from one unit's identity.
 | `bcm43664_map.bin` | stock rootfs `/etc/wlan/bcm43664_map.bin` |
 | decompressed `vmlinux` | stock `/vmlinux.lz` is a 20-byte BRCM header + LZMA stream: `dd if=vmlinux.lz bs=1 skip=20 \| xz --format=lzma -d > stockkernel.bin` |
 
-Extract them with `jefferson`, or by mounting the stock bank read-only.
-
-## Usage
+Extract them with `jefferson`, or by mounting the stock bank read-only:
 
 ```sh
 python3 vmg8828_calibration.py \
@@ -38,8 +46,9 @@ python3 vmg8828_calibration.py \
 Optional `--mac-5g` / `--mac-2g` add `macaddr=` lines. **Leave them out** for a reusable image:
 `05-fix-wifi-mac` derives the MACs from `cferom` at first boot.
 
-Install the result as `/lib/firmware/brcm/brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` and
-re-probe the radios (`echo 0000:01:00.0 > /sys/bus/pci/drivers/brcmfmac/unbind`, then `bind`).
+Install the result as `/lib/firmware/brcm/brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` (and add
+that path to `/etc/sysupgrade.conf` so it persists across upgrades), then re-probe the radios
+(`echo 0000:01:00.0 > /sys/bus/pci/drivers/brcmfmac/unbind`, then `bind`) or reboot.
 
 ## Output
 

@@ -66,18 +66,21 @@ differing in ~397/590 words). Without it the radios work but run uncalibrated â€
 **10 dB weaker on 2.4 GHz** on this hardware.
 
 That data derives from Zyxel firmware and carries per-unit MACs, so it is **not** shipped in
-this repository or in releases. Generate it from your own stock firmware with
-[`scripts/vmg8828_calibration.py`](../scripts/vmg8828_calibration.py)
+this repository or in releases. Generate it directly from your own VMG8828-B50B OEM `.bin` in
+one zero-dependency command with [`scripts/vmg8828_calibration.py`](../scripts/vmg8828_calibration.py)
 ([README](../scripts/vmg8828-calibration-README.md)):
 
 ```sh
 python3 scripts/vmg8828_calibration.py \
-    --ko dhd.ko --map bcm43664_map.bin --kernel stockkernel.bin \
+    --oem /path/to/vmg8828_oem_abrf.bin \
     -o brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt
 ```
 
-Install the result as `/lib/firmware/brcm/brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` and
-re-probe the radios. Leave `--mac-5g`/`--mac-2g` out so MACs keep coming from `cferom`.
+*(You can also pass pre-extracted `--ko dhd.ko --map bcm43664_map.bin --kernel stockkernel.bin`.)*
+
+Install the result as `/lib/firmware/brcm/brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt` (and add
+that path to `/etc/sysupgrade.conf` so it survives upgrades), then re-probe the radios or reboot.
+Leave `--mac-5g`/`--mac-2g` out so MACs keep coming from `cferom`.
 
 ## 3. Best-Practice Backup Procedure (Do Not Skip!)
 
@@ -130,7 +133,7 @@ Log into your stock Zyxel Web GUI (usually `http://192.168.1.1`) and check the *
 > - *(Note: If the router rejects a Web GUI upload with `Invalid image` / `Caricamento immagine non riuscito`, it safely aborts and never bricks the router. Also note that if you flashed a community mod without factory resetting first, your Web GUI / Telnet / SSH credentials remain your previous WindTre credentials stored in `data`, not `admin`/`1234`.)*
 
 ### Step A2 â€” Download OpenWrt & Assemble Your `.ras.bin`
-Download your exact board's image (`openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` **or** `openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-squashfs.bin`) and `vmg8825_factory_builder.py` from **[Releases](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/releases)** (always use **`v2026.11-r6` or newer** for VMG8825-B50B, or the first multi-board release after `v2026.11-r10` for VMG8828-B50B, and verify `sha256sums`!).
+Download your exact board's image (`openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` **or** `openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-squashfs.bin`) and `vmg8825_factory_builder.py` from **[Releases](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/releases)** (always use **`v2026.11-r6` or newer** for VMG8825-B50B, or **`v2026.11-r11` or newer** for VMG8828-B50B, and verify `sha256sums`!).
 
 Run the pure-Python builder on Windows, macOS, or Linux (Python 3.8+, zero extra packages needed):
 

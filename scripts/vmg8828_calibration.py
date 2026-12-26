@@ -9,17 +9,33 @@
 # 2.4 GHz device 0x43c4). The field layout lives in the stock dhd.ko, the base table in
 # /etc/wlan/bcm43664_map.bin, and the per-radio patches in the stock kernel.
 #
-# Required inputs, all extracted from the user's own firmware:
-#   --ko      /lib/modules/3.4.11/dhd.ko            (wl.ko has an incomplete layout)
-#   --map     /etc/wlan/bcm43664_map.bin
-#   --kernel  decompressed /vmlinux.lz, e.g.
-#             dd if=vmlinux.lz bs=1 skip=20 | xz --format=lzma -d > stockkernel.bin
+# Required inputs (choose ONE mode, all from your own firmware):
+#   Mode 1 — Direct from a VMG8828-B50B OEM .bin image (zero extra tools):
+#     --oem     official/community VMG8828-B50B .bin (V5.13 / V5.16 / V5.17 ABRF)
+#
+#   Mode 2 — From pre-extracted files:
+#     --ko      /lib/modules/3.4.11/dhd.ko            (wl.ko has an incomplete layout)
+#     --map     /etc/wlan/bcm43664_map.bin
+#     --kernel  decompressed /vmlinux.lz, e.g.
+#               dd if=vmlinux.lz bs=1 skip=20 | xz --format=lzma -d > stockkernel.bin
 #
 # The output derives from Zyxel firmware and is meant to stay local.
 
 import argparse
+import lzma
 import struct
 import sys
+import zlib
+
+# JFFS2 constants (little-endian, 128 KiB NAND eraseblock)
+JFFS2_MAGIC_BITMASK = 0x1985
+JFFS2_NODETYPE_DIRENT = 0xE001
+JFFS2_NODETYPE_INODE = 0xE002
+JFFS2_COMPR_NONE = 0x00
+JFFS2_COMPR_ZERO = 0x01
+JFFS2_COMPR_RTIME = 0x02
+JFFS2_COMPR_ZLIB = 0x06
+ERASE_SIZE = 0x20000
 
 # Addresses of the two per-radio patch lists inside stock V5.17 for this model.
 # A different firmware will fail the devid assertion below instead of producing junk.
@@ -34,8 +50,124 @@ ANCHOR_NAMES = {
 }
 
 
-def load_elf(path):
-    data = open(path, "rb").read()
+def jffs2_rtime_decompress(src: bytes, dst_len: int) -> bytes:
+    out = bytearray()
+    positions = [0] * 256
+    pos = 0
+    while len(out) < dst_len and pos + 1 < len(src):
+        val = src[pos]
+        pos += 1
+        out.append(val)
+        repeat = src[pos]
+        pos += 1
+        backoffs = positions[val]
+        positions[val] = len(out)
+        if repeat:
+            if backoffs + repeat >= len(out):
+                while repeat > 0 and len(out) < dst_len:
+                    out.append(out[backoffs])
+                    backoffs += 1
+                    repeat -= 1
+            else:
+                out.extend(out[backoffs : backoffs + repeat])
+    return bytes(out[:dst_len])
+
+
+def extract_jffs2_paths(buf: bytes, target_paths: list) -> dict:
+    """Two-pass little-endian JFFS2 extractor for specific paths inside an OEM .bin."""
+    limit = len(buf)
+    dirents = {}
+
+    pos = 0
+    while pos + 12 <= limit:
+        magic, nodetype, totlen = struct.unpack_from("<HHI", buf, pos)
+        if magic != JFFS2_MAGIC_BITMASK:
+            if magic == 0xFFFF:
+                next_eb = (pos + ERASE_SIZE) & ~(ERASE_SIZE - 1)
+                pos = next_eb if next_eb > pos else pos + 4
+            else:
+                pos += 4
+            continue
+        if totlen < 12 or pos + totlen > limit:
+            pos += 4
+            continue
+        if nodetype == JFFS2_NODETYPE_DIRENT and totlen >= 40:
+            pino, version, ino, _mctime, nsize, _ftype = struct.unpack_from("<IIIIBB", buf, pos + 12)
+            name = buf[pos + 40 : pos + 40 + nsize].decode("ascii", "replace")
+            key = (pino, name)
+            prev = dirents.get(key)
+            if prev is None or version >= prev[0]:
+                dirents[key] = (version, ino)
+        pos = (pos + totlen + 3) & ~3
+
+    target_inos = {}
+    for path in target_paths:
+        cur_ino = 1
+        found = True
+        for part in path.strip("/").split("/"):
+            entry = dirents.get((cur_ino, part))
+            if entry is None or entry[1] == 0:
+                found = False
+                break
+            cur_ino = entry[1]
+        if found:
+            target_inos[cur_ino] = path
+
+    if not target_inos:
+        return {}
+
+    inodes = {}
+    pos = 0
+    while pos + 12 <= limit:
+        magic, nodetype, totlen = struct.unpack_from("<HHI", buf, pos)
+        if magic != JFFS2_MAGIC_BITMASK:
+            if magic == 0xFFFF:
+                next_eb = (pos + ERASE_SIZE) & ~(ERASE_SIZE - 1)
+                pos = next_eb if next_eb > pos else pos + 4
+            else:
+                pos += 4
+            continue
+        if totlen < 12 or pos + totlen > limit:
+            pos += 4
+            continue
+        if nodetype == JFFS2_NODETYPE_INODE and totlen >= 68:
+            ino = struct.unpack_from("<I", buf, pos + 12)[0]
+            if ino in target_inos:
+                (
+                    ino, version, _mode, _uid, _gid, isize,
+                    _atime, _mtime, _ctime, offset, csize, dsize, compr
+                ) = struct.unpack_from("<IIHHIIIIIIIIB", buf, pos + 12)
+                raw = buf[pos + 68 : pos + 68 + csize]
+                if compr == JFFS2_COMPR_NONE:
+                    chunk = raw[:dsize]
+                elif compr == JFFS2_COMPR_ZERO:
+                    chunk = b"\x00" * dsize
+                elif compr == JFFS2_COMPR_ZLIB:
+                    chunk = zlib.decompress(raw)
+                elif compr == JFFS2_COMPR_RTIME:
+                    chunk = jffs2_rtime_decompress(raw, dsize)
+                else:
+                    raise ValueError(f"Unsupported JFFS2 compression type {compr} in inode {ino}")
+                inodes.setdefault(ino, []).append((version, offset, chunk, isize))
+        pos = (pos + totlen + 3) & ~3
+
+    results = {}
+    for ino, path in target_inos.items():
+        frags = inodes.get(ino, [])
+        if not frags:
+            continue
+        frags.sort(key=lambda x: x[0])
+        final_size = frags[-1][3]
+        out = bytearray(final_size)
+        for _, off, chunk, _ in frags:
+            end = min(off + len(chunk), final_size)
+            if off < final_size:
+                out[off:end] = chunk[: end - off]
+        results[path] = bytes(out)
+    return results
+
+
+def load_elf_bytes(data: bytes):
     shoff = struct.unpack_from("<I", data, 32)[0]
     shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 46)
     sections = [list(struct.unpack_from("<10I", data, shoff + i * shentsize))
@@ -50,11 +182,18 @@ def load_elf(path):
     return data, sections, names
 
 
+def load_elf(path):
+    return load_elf_bytes(open(path, "rb").read())
+
+
 class Firmware:
     """Parsed stock dhd.ko: sections, relocations and the field tables we need."""
 
-    def __init__(self, path):
-        self.data, self.sections, self.names = load_elf(path)
+    def __init__(self, source):
+        if isinstance(source, (bytes, bytearray)):
+            self.data, self.sections, self.names = load_elf_bytes(bytes(source))
+        else:
+            self.data, self.sections, self.names = load_elf(source)
         self.relocations = self._relocations()
         self.tables = self._tables()
 
@@ -182,21 +321,60 @@ def render(sections):
     return "\n".join(lines) + "\n"
 
 
+def load_from_oem(oem_path: str):
+    """Extract dhd.ko, bcm43664_map.bin, and decompressed vmlinux directly from a VMG8828 OEM .bin."""
+    data = open(oem_path, "rb").read()
+    if len(data) > 1024:
+        _, ver, chip, _, _ = struct.unpack_from("<5I", data, len(data) - 1024)
+        if ver == 0x00005732 and chip == 0x00063138:
+            product = data[len(data) - 1024 + 0x14 : len(data) - 1024 + 0x34].split(b"\x00", 1)[0].decode("ascii", "replace")
+            if product and product != "VMG8828-B50B":
+                sys.exit(f"ERROR: {oem_path} is for {product!r}, not 'VMG8828-B50B'.")
+            data = data[:-1024]
+
+    needed = ["lib/modules/3.4.11/dhd.ko", "etc/wlan/bcm43664_map.bin", "vmlinux.lz"]
+    found = extract_jffs2_paths(data, needed)
+    missing = [p for p in needed if p not in found]
+    if missing:
+        sys.exit(f"ERROR: Missing required files in {oem_path}: {', '.join(missing)}")
+
+    vml = found["vmlinux.lz"]
+    if len(vml) <= 20:
+        sys.exit(f"ERROR: vmlinux.lz inside {oem_path} is unexpectedly small ({len(vml)} bytes).")
+    try:
+        kernel = lzma.decompress(vml[20:])
+    except lzma.LZMAError as exc:
+        sys.exit(f"ERROR: Failed to LZMA-decompress vmlinux.lz from {oem_path}: {exc}")
+
+    return found["lib/modules/3.4.11/dhd.ko"], found["etc/wlan/bcm43664_map.bin"], kernel
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--ko", required=True, help="stock /lib/modules/3.4.11/dhd.ko")
-    ap.add_argument("--map", required=True, help="stock /etc/wlan/bcm43664_map.bin")
-    ap.add_argument("--kernel", required=True, help="decompressed stock vmlinux")
+    ap.add_argument("--oem", help="Zyxel VMG8828-B50B OEM firmware .bin (extracts dhd.ko, map, and kernel automatically)")
+    ap.add_argument("--ko", help="stock /lib/modules/3.4.11/dhd.ko")
+    ap.add_argument("--map", help="stock /etc/wlan/bcm43664_map.bin")
+    ap.add_argument("--kernel", help="decompressed stock vmlinux")
     ap.add_argument("-o", "--output", default="brcmfmac4366c-pcie.zyxel,vmg8828-b50b.txt")
     ap.add_argument("--mac-5g", default="", help="optional, otherwise comes from cferom")
     ap.add_argument("--mac-2g", default="", help="optional, otherwise comes from cferom")
     args = ap.parse_args()
 
-    fw = Firmware(args.ko)
+    if args.oem:
+        if args.ko or args.map or args.kernel:
+            ap.error("--oem cannot be combined with --ko, --map, or --kernel")
+        print(f"Scanning {args.oem} for dhd.ko, bcm43664_map.bin, and vmlinux.lz...")
+        ko_src, base_map, kernel = load_from_oem(args.oem)
+    else:
+        if not (args.ko and args.map and args.kernel):
+            ap.error("Specify either --oem <VMG8828_OEM.bin> OR all three of --ko, --map, and --kernel")
+        ko_src = args.ko
+        base_map = open(args.map, "rb").read()
+        kernel = open(args.kernel, "rb").read()
+
+    fw = Firmware(ko_src)
     fields = build_fields(fw)
-    base_map = open(args.map, "rb").read()
-    kernel = open(args.kernel, "rb").read()
 
     srom_5g = decode(read_radio(kernel, base_map, PATCH_VA_5G), fields)
     srom_2g = decode(read_radio(kernel, base_map, PATCH_VA_2G), fields)
