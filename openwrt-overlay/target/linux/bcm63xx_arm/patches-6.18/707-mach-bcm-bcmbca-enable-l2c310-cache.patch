@@ -1,3 +1,12 @@
+From: 4d000 <4d000@users.noreply.github.com>
+Subject: [PATCH] ARM: bcmbca: enable L2C-310 outer cache on BCMBCA
+
+Set .l2c_aux_val and .l2c_aux_mask on BCMBCA_DT so the ARM L2C-310
+outer cache controller is initialized early on BCM63138.
+
+Signed-off-by: 4d000 <4d000@users.noreply.github.com>
+---
+diff --git a/arch/arm/mach-bcm/board_bcmbca.c b/arch/arm/mach-bcm/board_bcmbca.c
 --- a/arch/arm/mach-bcm/board_bcmbca.c
 +++ b/arch/arm/mach-bcm/board_bcmbca.c
 @@ -46,6 +46,8 @@ static const char * const bcmbca_dt_comp

@@ -8,6 +8,10 @@ Trying to access disabled PHY results in MDIO_READ_FAIL and:
 [   11.980205] ------------[ cut here ]------------
 [   11.984885] WARNING: CPU: 0 PID: 7 at phy_error+0x10/0x58
 
+Signed-off-by: Rafał Miłecki <rafal@milecki.pl>
+Signed-off-by: 4d000 <4d000@users.noreply.github.com>
+---
+diff --git a/drivers/net/dsa/bcm_sf2.c b/drivers/net/dsa/bcm_sf2.c
 --- a/drivers/net/dsa/bcm_sf2.c
 +++ b/drivers/net/dsa/bcm_sf2.c
 @@ -1557,6 +1557,9 @@ static int bcm_sf2_sw_probe(struct platf

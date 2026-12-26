@@ -1,16 +1,18 @@
-From: OpenWrt VMG8825-B50B port
+From: 4d000 <4d000@users.noreply.github.com>
 Subject: [PATCH] mtd: rawnand: brcmnand: avoid MMIO burst reads, align buffers, clear preempt/page-hit
 
-bcmbca_read_data_bus() previously called memcpy()/memcpy_fromio() on the
-uncached MT_DEVICE NAND flash_cache MMIO region, which expands to PLD and
-32-byte ldmia bursts on ARM32. Use single 32-bit MMIO reads instead, enforce
-4-byte bounce buffer alignment for PIO writes, and clear CFE's
-WR_PREEMPT and PAGE_HIT bits in ACC_CONTROL so erased-page verification
-and ECC reads stay deterministic.
+bcmbca_read_data_bus() previously called memcpy()/memcpy_fromio() on
+the uncached MT_DEVICE NAND flash_cache MMIO region, which expands to
+PLD and 32-byte ldmia bursts on ARM32. Use single 32-bit MMIO reads
+instead, enforce 4-byte bounce buffer alignment for PIO writes, and
+clear CFE's WR_PREEMPT and PAGE_HIT bits in ACC_CONTROL so erased-page
+verification and ECC reads stay deterministic.
 
-diff -ruN /tmp/p713_orig/drivers/mtd/nand/raw/brcmnand/bcmbca_nand.c /tmp/p713/drivers/mtd/nand/raw/brcmnand/bcmbca_nand.c
---- a/drivers/mtd/nand/raw/brcmnand/bcmbca_nand.c	2026-12-23 17:10:40.914275363 +0100
-+++ b/drivers/mtd/nand/raw/brcmnand/bcmbca_nand.c	2026-12-23 17:10:40.933351255 +0100
+Signed-off-by: 4d000 <4d000@users.noreply.github.com>
+---
+diff --git a/drivers/mtd/nand/raw/brcmnand/bcmbca_nand.c b/drivers/mtd/nand/raw/brcmnand/bcmbca_nand.c
+--- a/drivers/mtd/nand/raw/brcmnand/bcmbca_nand.c
++++ b/drivers/mtd/nand/raw/brcmnand/bcmbca_nand.c
 @@ -26,18 +26,6 @@
  	BCMBCA_CTLRDY		= BIT(4),
  };
@@ -50,9 +52,9 @@ diff -ruN /tmp/p713_orig/drivers/mtd/nand/raw/brcmnand/bcmbca_nand.c /tmp/p713/d
  }
  
  static int bcmbca_nand_probe(struct platform_device *pdev)
-diff -ruN /tmp/p713_orig/drivers/mtd/nand/raw/brcmnand/brcmnand.c /tmp/p713/drivers/mtd/nand/raw/brcmnand/brcmnand.c
---- a/drivers/mtd/nand/raw/brcmnand/brcmnand.c	2026-12-23 17:10:40.914325145 +0100
-+++ b/drivers/mtd/nand/raw/brcmnand/brcmnand.c	2026-12-23 17:10:40.934221377 +0100
+diff --git a/drivers/mtd/nand/raw/brcmnand/brcmnand.c b/drivers/mtd/nand/raw/brcmnand/brcmnand.c
+--- a/drivers/mtd/nand/raw/brcmnand/brcmnand.c
++++ b/drivers/mtd/nand/raw/brcmnand/brcmnand.c
 @@ -3023,6 +3023,8 @@
  	tmp = nand_readreg(ctrl, offs);
  	tmp &= ~ACC_CONTROL_PARTIAL_PAGE;

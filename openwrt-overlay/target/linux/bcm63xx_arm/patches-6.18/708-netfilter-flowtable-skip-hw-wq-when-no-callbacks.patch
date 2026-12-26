@@ -1,3 +1,13 @@
+From: 4d000 <4d000@users.noreply.github.com>
+Subject: [PATCH] netfilter: flowtable: skip HW offload workqueue when cb_list is empty
+
+Avoid queueing hardware offload add/refresh work items when a flowtable
+has NF_FLOWTABLE_HW_OFFLOAD enabled but no hardware callbacks are bound
+on its flow_block.cb_list.
+
+Signed-off-by: 4d000 <4d000@users.noreply.github.com>
+---
+diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
 --- a/net/netfilter/nf_flow_table_core.c
 +++ b/net/netfilter/nf_flow_table_core.c
 @@ -361,7 +361,8 @@ int flow_offload_add(struct nf_flowtable

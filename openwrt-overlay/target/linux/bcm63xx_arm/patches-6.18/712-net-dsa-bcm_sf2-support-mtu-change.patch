@@ -1,3 +1,4 @@
+From: 4d000 <4d000@users.noreply.github.com>
 Subject: [PATCH] net: dsa: bcm_sf2: wire b53 MTU/jumbo configuration and init jumbo_size_reg
 
 `b53_common.c` already implements `b53_change_mtu()` and
@@ -13,6 +14,9 @@ Subject: [PATCH] net: dsa: bcm_sf2: wire b53 MTU/jumbo configuration and init ju
 Export `b53_change_mtu()` and `b53_get_max_mtu()`, initialize
 `dev->jumbo_size_reg`, and wire them into `bcm_sf2_ops`.
 
+Signed-off-by: 4d000 <4d000@users.noreply.github.com>
+---
+diff --git a/drivers/net/dsa/b53/b53_common.c b/drivers/net/dsa/b53/b53_common.c
 --- a/drivers/net/dsa/b53/b53_common.c
 +++ b/drivers/net/dsa/b53/b53_common.c
 @@ -2614,7 +2614,7 @@
@@ -51,6 +55,7 @@ Export `b53_change_mtu()` and `b53_get_max_mtu()`, initialize
  			dev->imp_port = chip->imp_port;
  			dev->num_vlans = chip->vlans;
  			dev->num_arl_bins = chip->arl_bins;
+diff --git a/drivers/net/dsa/b53/b53_priv.h b/drivers/net/dsa/b53/b53_priv.h
 --- a/drivers/net/dsa/b53/b53_priv.h
 +++ b/drivers/net/dsa/b53/b53_priv.h
 @@ -544,5 +544,7 @@
@@ -61,6 +66,7 @@ Export `b53_change_mtu()` and `b53_get_max_mtu()`, initialize
 +int b53_get_max_mtu(struct dsa_switch *ds, int port);
  
  #endif
+diff --git a/drivers/net/dsa/bcm_sf2.c b/drivers/net/dsa/bcm_sf2.c
 --- a/drivers/net/dsa/bcm_sf2.c
 +++ b/drivers/net/dsa/bcm_sf2.c
 @@ -1258,6 +1258,8 @@

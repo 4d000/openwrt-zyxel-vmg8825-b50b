@@ -1,5 +1,16 @@
---- a/arch/arm/mach-bcm/Makefile	2026-10-30 13:06:41.000000000 +0100
-+++ b/arch/arm/mach-bcm/Makefile	2026-11-27 22:59:50.047735868 +0100
+From: 4d000 <4d000@users.noreply.github.com>
+Subject: [PATCH] ARM: bcmbca: handle BCM63138 imprecise abort and SFP pinmux
+
+Build board_bcmbca unconditionally for ARCH_BCMBCA, register the
+brcm,bcm63138 compatible string, install a fault handler for harmless
+imprecise external aborts during PCIe enumeration, and mux the SFP I2C
+GPIOs (117/119) on Zyxel VMG8825-B50B prior to I2C probing.
+
+Signed-off-by: 4d000 <4d000@users.noreply.github.com>
+---
+diff --git a/arch/arm/mach-bcm/Makefile b/arch/arm/mach-bcm/Makefile
+--- a/arch/arm/mach-bcm/Makefile
++++ b/arch/arm/mach-bcm/Makefile
 @@ -58,6 +58,6 @@
  
  # BCMBCA
@@ -8,9 +19,10 @@
 +obj-y				+= board_bcmbca.o
  obj-$(CONFIG_SMP)		+= bcm63xx_smp.o bcm63xx_pmb.o
  endif
+diff --git a/arch/arm/mach-bcm/board_bcmbca.c b/arch/arm/mach-bcm/board_bcmbca.c
 --- a/arch/arm/mach-bcm/board_bcmbca.c
 +++ b/arch/arm/mach-bcm/board_bcmbca.c
-@@ -3,6 +3,51 @@
+@@ -3,6 +3,54 @@
  
  #include <asm/mach/arch.h>
  #include <asm/mach/map.h>
@@ -44,7 +56,10 @@
 +	if (!of_machine_is_compatible("zyxel,vmg8825-b50b"))
 +		return 0;
 +
-+	/* Mux GPIO 117 (I2C_SDA) & GPIO 119 (I2C_SCL) to PINMUX_GPIO (5) before i2c-sfp/sfp probe */
++	/*
++	 * Mux GPIO 117 (I2C_SDA) & GPIO 119 (I2C_SCL) to PINMUX_GPIO (5)
++	 * before i2c-sfp/sfp probe.
++	 */
 +	gpio_mux = ioremap(0xfffe8100, 0x50);
 +	if (!gpio_mux)
 +		return -ENOMEM;
@@ -62,7 +77,7 @@
  
  /* This is needed for LL-debug/earlyprintk/debug-macro.S */
  static struct map_desc bcmbca_io_desc[] __initdata = {
-@@ -21,11 +66,13 @@
+@@ -21,11 +69,13 @@
  
  static const char * const bcmbca_dt_compat[] = {
  	/* TODO: Add other BCMBCA SoCs here to get debug UART support */

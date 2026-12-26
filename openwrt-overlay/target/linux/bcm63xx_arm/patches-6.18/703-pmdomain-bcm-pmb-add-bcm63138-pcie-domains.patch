@@ -1,11 +1,22 @@
---- a/drivers/pmdomain/bcm/bcm-pmb.c	2026-10-30 13:06:41.000000000 +0100
-+++ b/drivers/pmdomain/bcm/bcm-pmb.c	2026-11-18 13:50:21.712556387 +0100
-@@ -240,6 +240,16 @@
+From: 4d000 <4d000@users.noreply.github.com>
+Subject: [PATCH] pmdomain: bcm: pmb: add BCM63138 PCIe and USB power domains
+
+Add PCIe0, PCIe1, and USB host power domain definitions for BCM63138,
+and enable PCIe/WLAN OCP clocks and release PCIe soft resets in PERF
+before powering on the BCM63138 PCIe PMB zones.
+
+Signed-off-by: 4d000 <4d000@users.noreply.github.com>
+---
+diff --git a/drivers/pmdomain/bcm/bcm-pmb.c b/drivers/pmdomain/bcm/bcm-pmb.c
+--- a/drivers/pmdomain/bcm/bcm-pmb.c
++++ b/drivers/pmdomain/bcm/bcm-pmb.c
+@@ -240,6 +240,17 @@
  	case BCM_PMB_PCIE0:
  	case BCM_PMB_PCIE1:
  	case BCM_PMB_PCIE2:
 +		if (of_device_is_compatible(pmb->dev->of_node, "brcm,bcm63138-pmb")) {
 +			void __iomem *perf = ioremap(0xfffe8000, 0x200);
++
 +			if (!perf)
 +				return -ENOMEM;
 +			/* Bit 17: PCIE_CLK_EN, Bit 5: WLAN_OCP_CLK_EN */
@@ -17,7 +28,7 @@
  		return bcm_pmb_power_on_zone(pmb, data->bus, data->device, 0);
  	case BCM_PMB_HOST_USB:
  		return bcm_pmb_power_on_device(pmb, data->bus, data->device);
-@@ -343,6 +353,9 @@
+@@ -343,6 +354,9 @@
  
  static const struct bcm_pmb_pd_data bcm_pmb_bcm63138_data[] = {
  	{ .name = "sata", .id = BCM_PMB_SATA, .bus = 0, .device = 3, },

@@ -1,6 +1,14 @@
-diff -ruN /tmp/p706_orig/drivers/phy/broadcom/phy-brcm-usb.c /tmp/p706/drivers/phy/broadcom/phy-brcm-usb.c
---- a/drivers/phy/broadcom/phy-brcm-usb.c	2026-12-23 17:10:40.812158905 +0100
-+++ b/drivers/phy/broadcom/phy-brcm-usb.c	2026-12-23 17:10:40.814706854 +0100
+From: 4d000 <4d000@users.noreply.github.com>
+Subject: [PATCH] phy: broadcom: phy-brcm-usb: add BCM63138 support
+
+Add BCM63138 USB PHY family support (compatible "brcm,bcm63138-usb-phy")
+with its CTRL/XHCI_EC register map and bcm7445-compatible init ops.
+
+Signed-off-by: 4d000 <4d000@users.noreply.github.com>
+---
+diff --git a/drivers/phy/broadcom/phy-brcm-usb.c b/drivers/phy/broadcom/phy-brcm-usb.c
+--- a/drivers/phy/broadcom/phy-brcm-usb.c
++++ b/drivers/phy/broadcom/phy-brcm-usb.c
 @@ -293,6 +293,15 @@
  	},
  };
@@ -28,9 +36,9 @@ diff -ruN /tmp/p706_orig/drivers/phy/broadcom/phy-brcm-usb.c /tmp/p706/drivers/p
  		.compatible = "brcm,bcm4908-usb-phy",
  		.data = &chip_info_4908,
  	},
-diff -ruN /tmp/p706_orig/drivers/phy/broadcom/phy-brcm-usb-init.c /tmp/p706/drivers/phy/broadcom/phy-brcm-usb-init.c
---- a/drivers/phy/broadcom/phy-brcm-usb-init.c	2026-12-23 17:10:40.812227012 +0100
-+++ b/drivers/phy/broadcom/phy-brcm-usb-init.c	2026-12-23 17:10:40.834288467 +0100
+diff --git a/drivers/phy/broadcom/phy-brcm-usb-init.c b/drivers/phy/broadcom/phy-brcm-usb-init.c
+--- a/drivers/phy/broadcom/phy-brcm-usb-init.c
++++ b/drivers/phy/broadcom/phy-brcm-usb-init.c
 @@ -85,6 +85,7 @@
  enum brcm_family_type {
  	BRCM_FAMILY_3390A0,
@@ -89,9 +97,9 @@ diff -ruN /tmp/p706_orig/drivers/phy/broadcom/phy-brcm-usb-init.c /tmp/p706/driv
  void brcm_usb_dvr_init_4908(struct brcm_usb_init_params *params)
  {
  	int fam;
-diff -ruN /tmp/p706_orig/drivers/phy/broadcom/phy-brcm-usb-init.h /tmp/p706/drivers/phy/broadcom/phy-brcm-usb-init.h
---- a/drivers/phy/broadcom/phy-brcm-usb-init.h	2026-12-23 17:10:40.812303051 +0100
-+++ b/drivers/phy/broadcom/phy-brcm-usb-init.h	2026-12-23 17:10:40.815271772 +0100
+diff --git a/drivers/phy/broadcom/phy-brcm-usb-init.h b/drivers/phy/broadcom/phy-brcm-usb-init.h
+--- a/drivers/phy/broadcom/phy-brcm-usb-init.h
++++ b/drivers/phy/broadcom/phy-brcm-usb-init.h
 @@ -73,6 +73,7 @@
  };
  

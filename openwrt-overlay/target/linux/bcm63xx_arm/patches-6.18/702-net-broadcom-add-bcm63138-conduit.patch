@@ -1,6 +1,15 @@
+From: 4d000 <4d000@users.noreply.github.com>
+Subject: [PATCH] net: broadcom: add BCM63138 Runner/RDP DSA conduit driver
+
+Add Kconfig and Makefile entries for the Broadcom BCM63138 Runner/RDP
+DSA conduit network driver and hardware flow offload module.
+
+Signed-off-by: 4d000 <4d000@users.noreply.github.com>
+---
+diff --git a/drivers/net/ethernet/broadcom/Kconfig b/drivers/net/ethernet/broadcom/Kconfig
 --- a/drivers/net/ethernet/broadcom/Kconfig
 +++ b/drivers/net/ethernet/broadcom/Kconfig
-@@ -62,6 +62,14 @@ config BCM4908_ENET
+@@ -62,6 +62,16 @@ config BCM4908_ENET
  	  This driver supports Ethernet controller integrated into Broadcom
  	  BCM4908 family SoCs.
  
@@ -10,11 +19,14 @@
 +	default y if ARCH_BCMBCA
 +	help
 +	  This driver provides DSA conduit netdev support for Broadcom
-+	  BCM63138 family SoCs.
++	  BCM63138 family SoCs using the integrated Runner/RDP packet
++	  processor to feed the Starfighter 2 switch and support
++	  netfilter flowtable hardware offload.
 +
  config BCM63XX_ENET
  	tristate "Broadcom 63xx internal mac support"
  	depends on BCM63XX
+diff --git a/drivers/net/ethernet/broadcom/Makefile b/drivers/net/ethernet/broadcom/Makefile
 --- a/drivers/net/ethernet/broadcom/Makefile
 +++ b/drivers/net/ethernet/broadcom/Makefile
 @@ -5,6 +5,9 @@

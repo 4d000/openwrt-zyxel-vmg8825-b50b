@@ -1,6 +1,18 @@
-diff -ruN /tmp/p710_orig/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c /tmp/p710/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c
---- a/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c	2026-12-23 17:10:40.867280173 +0100
-+++ b/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c	2026-12-23 17:10:40.869975892 +0100
+From: 4d000 <4d000@users.noreply.github.com>
+Subject: [PATCH] mtd: parsers: ofpart_bcm4908: detect active bank via cferam sequence
+
+When Broadcom BLPARAMS (NAND_RFS_OFS) is unavailable on BCM63138, scan
+each brcm,bcm4908-firmware bank's JFFS2 bootfs for cferam.XXX using
+CFE-ROM's wrap-aware comparison to identify the active "firmware" bank
+and label the inactive bank "firmware_backup". Also return 0 instead of
+-EINVAL in mtdsplit_cfe_bootfs for backup partitions so probing stays
+quiet.
+
+Signed-off-by: 4d000 <4d000@users.noreply.github.com>
+---
+diff --git a/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c b/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c
+--- a/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c
++++ b/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c
 @@ -33,7 +33,7 @@
  
  	/* Don't parse backup partitions */
@@ -10,9 +22,9 @@ diff -ruN /tmp/p710_orig/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c /tmp/p710/dr
  
  	/* Find the end of JFFS2 bootfs partition */
  	offset = 0;
-diff -ruN /tmp/p710_orig/drivers/mtd/parsers/ofpart_bcm4908.c /tmp/p710/drivers/mtd/parsers/ofpart_bcm4908.c
---- a/drivers/mtd/parsers/ofpart_bcm4908.c	2026-12-23 17:10:40.867205057 +0100
-+++ b/drivers/mtd/parsers/ofpart_bcm4908.c	2026-12-23 17:10:40.888939116 +0100
+diff --git a/drivers/mtd/parsers/ofpart_bcm4908.c b/drivers/mtd/parsers/ofpart_bcm4908.c
+--- a/drivers/mtd/parsers/ofpart_bcm4908.c
++++ b/drivers/mtd/parsers/ofpart_bcm4908.c
 @@ -5,6 +5,7 @@
  
  #include <linux/module.h>

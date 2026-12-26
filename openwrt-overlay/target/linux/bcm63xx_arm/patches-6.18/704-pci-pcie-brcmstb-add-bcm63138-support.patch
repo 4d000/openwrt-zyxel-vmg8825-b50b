@@ -1,3 +1,14 @@
+From: 4d000 <4d000@users.noreply.github.com>
+Subject: [PATCH] PCI: brcmstb: add Broadcom BCM63138 support
+
+Add BCM63138 PCIe host controller support to pcie-brcmstb: configure
+UBUS burst/write-combining in MISC_CTRL, move the inbound DDR window to
+BAR1 with UBUS remap access enabled, and unmask PCIe L1 interrupts to
+the CPU GIC (including for legacy MSI controllers).
+
+Signed-off-by: 4d000 <4d000@users.noreply.github.com>
+---
+diff --git a/drivers/pci/controller/pcie-brcmstb.c b/drivers/pci/controller/pcie-brcmstb.c
 --- a/drivers/pci/controller/pcie-brcmstb.c
 +++ b/drivers/pci/controller/pcie-brcmstb.c
 @@ -70,6 +70,9 @@
