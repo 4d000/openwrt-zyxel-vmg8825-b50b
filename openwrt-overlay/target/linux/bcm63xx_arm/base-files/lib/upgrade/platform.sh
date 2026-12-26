@@ -67,7 +67,10 @@ platform_read_cferam_idx() {
 	rm -rf "$dir"
 	mkdir -p "$dir"
 	if mount -t jffs2 -o ro "mtd:$part" "$dir" 2>/dev/null || mount -t jffs2 -o ro "$mtd" "$dir" 2>/dev/null; then
-		idx=$(ls "$dir"/cferam.??? 2>/dev/null | sed -n 's/.*cferam\.\([0-9][0-9][0-9]\)/\1/p' | sort -n | tail -n 1)
+		idx=$(for f in "$dir"/cferam.[0-9][0-9][0-9]; do
+			[ -e "$f" ] || continue
+			echo "${f##*.}"
+		done | sort -n | tail -n 1)
 		umount "$dir" 2>/dev/null
 	fi
 	rm -rf "$dir"
@@ -92,7 +95,9 @@ platform_save_existing_cferam() {
 		rm -rf "$dir"
 		mkdir -p "$dir"
 		if mount -t jffs2 -o ro "mtd:$part" "$dir" 2>/dev/null; then
-			src=$(ls "$dir"/cferam.??? 2>/dev/null | sort | tail -n 1)
+			src=$(for f in "$dir"/cferam.[0-9][0-9][0-9]; do
+				[ -s "$f" ] && echo "$f"
+			done | sort | tail -n 1)
 			if [ -n "$src" ] && [ -s "$src" ]; then
 				cp "$src" "$dst"
 			fi
@@ -320,7 +325,8 @@ platform_do_upgrade() {
 	else
 		# Unified JFFS2 Zyxel OEM image: cferam.XXX was already updated in-place
 		# by bcm4908img jffs2mv above; strip 20-byte WFI trailer and write cleanly.
-		local img_size=$(wc -c < "$img")
+		local img_size
+		img_size=$(wc -c < "$img")
 		head -c $((img_size - 20)) "$img" | mtd write - "$PART_NAME" || {
 			echo "Failed to write OEM JFFS2 to $PART_NAME" >&2
 			rm -f "$img"

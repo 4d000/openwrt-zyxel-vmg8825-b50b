@@ -861,6 +861,37 @@ static int bcm63138_indr_noop_block_cb(enum tc_setup_type type,
 	return -EOPNOTSUPP;
 }
 
+static bool bcm63138_block_has_active_cb(struct bcm63138_flow_offload *offload,
+					 struct flow_block *block)
+{
+	struct flow_block_cb *pos;
+
+	list_for_each_entry(pos, &block->cb_list, list) {
+		if (READ_ONCE(pos->cb) == bcm63138_flow_offload_block_cb &&
+		    pos->cb_priv == offload)
+			return true;
+	}
+	return false;
+}
+
+static void bcm63138_indr_promote_cb(struct bcm63138_flow_offload *offload,
+				     struct flow_block *block)
+{
+	struct flow_block_cb *pos;
+
+	spin_lock(&offload->block_cb_lock);
+	if (!bcm63138_block_has_active_cb(offload, block)) {
+		list_for_each_entry(pos, &block->cb_list, list) {
+			if (READ_ONCE(pos->cb) == bcm63138_indr_noop_block_cb &&
+			    pos->cb_priv == offload) {
+				WRITE_ONCE(pos->cb, bcm63138_flow_offload_block_cb);
+				break;
+			}
+		}
+	}
+	spin_unlock(&offload->block_cb_lock);
+}
+
 int bcm63138_flow_offload_setup_tc(struct bcm63138_flow_offload *offload,
 				   enum tc_setup_type type, void *type_data)
 {
@@ -893,12 +924,14 @@ int bcm63138_flow_offload_setup_tc(struct bcm63138_flow_offload *offload,
 		 * Demote any active indirect callback before binding the
 		 * primary DSA offload callback so only one active handler runs.
 		 */
+		spin_lock(&offload->block_cb_lock);
 		list_for_each_entry(pos, &f->block->cb_list, list) {
-			if (pos->cb == bcm63138_flow_offload_block_cb &&
+			if (READ_ONCE(pos->cb) == bcm63138_flow_offload_block_cb &&
 			    pos->cb_priv == offload &&
 			    pos->cb_ident != offload)
-				pos->cb = bcm63138_indr_noop_block_cb;
+				WRITE_ONCE(pos->cb, bcm63138_indr_noop_block_cb);
 		}
+		spin_unlock(&offload->block_cb_lock);
 
 		flow_block_cb_incref(block_cb);
 		flow_block_cb_add(block_cb, f);
@@ -941,8 +974,8 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 {
 	struct bcm63138_flow_offload *offload = cb_priv;
 	struct flow_block_offload *f = type_data;
-	struct flow_block_cb *block_cb, *pos;
-	bool has_active = false;
+	struct flow_block_cb *block_cb;
+	bool has_active;
 	flow_setup_cb_t *cb;
 
 	if (!netdev || !f || !f->block || type != TC_SETUP_FT)
@@ -955,13 +988,9 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 
 	switch (f->command) {
 	case FLOW_BLOCK_BIND:
-		list_for_each_entry(pos, &f->block->cb_list, list) {
-			if (pos->cb == bcm63138_flow_offload_block_cb &&
-			    pos->cb_priv == offload) {
-				has_active = true;
-				break;
-			}
-		}
+		spin_lock(&offload->block_cb_lock);
+		has_active = bcm63138_block_has_active_cb(offload, f->block);
+		spin_unlock(&offload->block_cb_lock);
 		cb = has_active ? bcm63138_indr_noop_block_cb :
 				  bcm63138_flow_offload_block_cb;
 		block_cb = flow_indr_block_cb_alloc(cb, netdev, offload, NULL,
@@ -988,28 +1017,11 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 
 		if (!flow_block_cb_decref(block_cb)) {
 			bool removed_active =
-				(block_cb->cb == bcm63138_flow_offload_block_cb);
+				(READ_ONCE(block_cb->cb) == bcm63138_flow_offload_block_cb);
 
 			flow_indr_block_cb_remove(block_cb, f);
-
-			if (removed_active) {
-				list_for_each_entry(pos, &f->block->cb_list, list) {
-					if (pos->cb == bcm63138_flow_offload_block_cb &&
-					    pos->cb_priv == offload) {
-						has_active = true;
-						break;
-					}
-				}
-				if (!has_active) {
-					list_for_each_entry(pos, &f->block->cb_list, list) {
-						if (pos->cb == bcm63138_indr_noop_block_cb &&
-						    pos->cb_priv == offload) {
-							pos->cb = bcm63138_flow_offload_block_cb;
-							break;
-						}
-					}
-				}
-			}
+			if (removed_active)
+				bcm63138_indr_promote_cb(offload, f->block);
 		}
 		return 0;
 
@@ -1027,7 +1039,7 @@ static int bcm63138_hwnat_debugfs_show(struct seq_file *s, void *unused)
 
 	mutex_lock(&offload->lock);
 
-	seq_printf(s, "BCM63138 Runner Hardware NAT Offload (TC_SETUP_FT)\n");
+	seq_puts(s, "BCM63138 Runner Hardware NAT Offload (TC_SETUP_FT)\n");
 	seq_printf(s, "conduit: %s (hw_tc=%d)\n", offload->ndev->name,
 		   !!tc_can_offload(offload->ndev));
 	seq_printf(s, "active_flows: %u  added: %llu  deleted: %llu\n",

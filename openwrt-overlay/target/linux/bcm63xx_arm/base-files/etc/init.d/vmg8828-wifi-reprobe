@@ -21,7 +21,11 @@ start() {
 
 		for dev in 0000:01:00.0 0001:01:00.0; do
 			for try in 1 2 3; do
-				[ -n "$(ls /sys/bus/pci/devices/$dev/ieee80211 2>/dev/null)" ] && break
+				found=
+				for phy in "/sys/bus/pci/devices/$dev/ieee80211"/*; do
+					[ -e "$phy" ] && found=1 && break
+				done
+				[ -n "$found" ] && break
 
 				logger -t wifi-reprobe "$dev missing, re-probing (try $try)"
 				[ -e "$DIR/$dev" ] && echo "$dev" > "$DIR/unbind"

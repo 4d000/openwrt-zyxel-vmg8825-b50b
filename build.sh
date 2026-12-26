@@ -90,12 +90,12 @@ fi
 make defconfig
 
 echo "[6/6] Downloading sources and compiling with -j${JOBS}..."
-EXTRA_MAKE_ARGS=""
+EXTRA_MAKE_ARGS=()
 if [ "$ALL_KMODS" = "1" ]; then
-	EXTRA_MAKE_ARGS="IGNORE_ERRORS=m"
+	EXTRA_MAKE_ARGS+=(IGNORE_ERRORS=m)
 fi
-make download -j"$JOBS" $EXTRA_MAKE_ARGS
-make -j"$JOBS" V=s $EXTRA_MAKE_ARGS
+make download -j"$JOBS" "${EXTRA_MAKE_ARGS[@]}"
+make -j"$JOBS" V=s "${EXTRA_MAKE_ARGS[@]}"
 
 echo ""
 echo "Build complete! Output images:"

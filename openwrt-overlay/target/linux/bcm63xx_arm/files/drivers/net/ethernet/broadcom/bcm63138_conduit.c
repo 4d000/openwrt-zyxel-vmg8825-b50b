@@ -123,20 +123,26 @@ static int bcm63138_conduit_poll(struct napi_struct *napi, int budget)
 
 		page = priv->rx_pages[idx];
 		offset = priv->rx_offsets[idx];
-		dma = page_pool_get_dma_addr(page) + offset + RX_HEADROOM;
 
 		if (unlikely(!page || len == 0 || len > RX_DMA_LEN)) {
-			desc->word0 = 0;
-			desc->word1 = 0;
-			desc->word3 = 0;
-			dma_wmb();
-			WRITE_ONCE(desc->word2,
-				   cpu_to_be32((u32)dma & 0x7fffffffU));
+			if (likely(page)) {
+				dma = page_pool_get_dma_addr(page) + offset + RX_HEADROOM;
+				desc->word0 = 0;
+				desc->word1 = 0;
+				desc->word3 = 0;
+				dma_wmb();
+				WRITE_ONCE(desc->word2,
+					   cpu_to_be32((u32)dma & 0x7fffffffU));
+			} else {
+				bcm63138_refill_rx(priv, idx);
+			}
 			dev_core_stats_rx_dropped_inc(priv->netdev);
 			idx = next_idx;
 			work_done++;
 			continue;
 		}
+
+		dma = page_pool_get_dma_addr(page) + offset + RX_HEADROOM;
 
 		new_page = page_pool_dev_alloc_frag(priv->page_pool,
 						    &new_offset, RX_FRAG_SIZE);

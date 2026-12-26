@@ -27,16 +27,17 @@ diff --git a/package/utils/bcm4908img/src/bcm4908img.c b/package/utils/bcm4908im
 index 240fe89..190c4fa 100644
 --- a/package/utils/bcm4908img/src/bcm4908img.c
 +++ b/package/utils/bcm4908img/src/bcm4908img.c
-@@ -480,7 +480,7 @@ static ssize_t bcm4908img_create_append_file(FILE *trx, const char *in_path, uin
+@@ -480,7 +480,8 @@ static ssize_t bcm4908img_create_append_file(FILE *trx, const char *in_path, uin
  	return length;
  }
  
 -static ssize_t bcm4908img_create_append_zeros(FILE *trx, size_t length) {
-+static ssize_t bcm4908img_create_append_zeros(FILE *trx, size_t length, uint32_t *crc32) {
++static ssize_t bcm4908img_create_append_zeros(FILE *trx, size_t length, uint32_t *crc32)
++{
  	uint8_t *buf;
  
  	buf = malloc(length);
-@@ -493,16 +493,17 @@ static ssize_t bcm4908img_create_append_zeros(FILE *trx, size_t length) {
+@@ -493,16 +494,19 @@ static ssize_t bcm4908img_create_append_zeros(FILE *trx, size_t length) {
  		free(buf);
  		return -EIO;
  	}
@@ -48,7 +49,9 @@ index 240fe89..190c4fa 100644
  }
  
 -static ssize_t bcm4908img_create_align(FILE *trx, size_t cur_offset, size_t alignment) {
-+static ssize_t bcm4908img_create_align(FILE *trx, size_t cur_offset, size_t alignment, uint32_t *crc32) {
++static ssize_t bcm4908img_create_align(FILE *trx, size_t cur_offset, size_t alignment,
++				       uint32_t *crc32)
++{
  	if (cur_offset & (alignment - 1)) {
  		size_t length = alignment - (cur_offset % alignment);
 -		return bcm4908img_create_append_zeros(trx, length);
@@ -56,7 +59,7 @@ index 240fe89..190c4fa 100644
  	}
  
  	return 0;
-@@ -537,8 +538,11 @@ static int bcm4908img_create(int argc, char **argv) {
+@@ -537,8 +541,11 @@ static int bcm4908img_create(int argc, char **argv) {
  	}
  
  	optind = 3;
@@ -69,16 +72,17 @@ index 240fe89..190c4fa 100644
  		case 'f':
  			bytes = bcm4908img_create_append_file(fp, optarg, &crc32);
  			if (bytes < 0) {
-@@ -548,7 +552,7 @@ static int bcm4908img_create(int argc, char **argv) {
+@@ -548,7 +555,8 @@ static int bcm4908img_create(int argc, char **argv) {
  			}
  			break;
  		case 'a':
 -			bytes = bcm4908img_create_align(fp, cur_offset, strtol(optarg, NULL, 0));
-+			bytes = bcm4908img_create_align(fp, cur_offset, strtol(optarg, NULL, 0), &crc32);
++			bytes = bcm4908img_create_align(fp, cur_offset,
++							strtol(optarg, NULL, 0), &crc32);
  			if (bytes < 0)
  				fprintf(stderr, "Failed to append zeros\n");
  			else
-@@ -559,7 +563,7 @@ static int bcm4908img_create(int argc, char **argv) {
+@@ -559,7 +567,7 @@ static int bcm4908img_create(int argc, char **argv) {
  			if (bytes < 0) {
  				fprintf(stderr, "Current BCM4908 image length is 0x%zx, can't pad it with zeros to 0x%lx\n", cur_offset, strtol(optarg, NULL, 0));
  			} else {
@@ -87,14 +91,13 @@ index 240fe89..190c4fa 100644
  				if (bytes < 0)
  					fprintf(stderr, "Failed to append zeros\n");
  				else
-@@ -738,7 +742,93 @@ struct jffs2_raw_dirent
+@@ -738,7 +746,92 @@ struct jffs2_raw_dirent
  	uint8_t name[0];
  };
  
 +#define JFFS2_NODETYPE_INODE (JFFS2_FEATURE_INCOMPAT | JFFS2_NODE_ACCURATE | 2)
 +
-+struct jffs2_raw_inode
-+{
++struct jffs2_raw_inode {
 +	jint16_t magic;
 +	jint16_t nodetype;	/* == JFFS2_NODETYPE_INODE */
 +	jint32_t totlen;
@@ -181,11 +184,12 @@ index 240fe89..190c4fa 100644
  #define je32_to_cpu(x) ((x).v32)
  
  static int bcm4908img_bootfs_ls(FILE *fp, struct bcm4908img_info *info) {
-@@ -922,6 +1012,192 @@ static int bcm4908img_bootfs_mv(FILE *fp, struct bcm4908img_info *info, int argc
+@@ -922,6 +1015,214 @@ static int bcm4908img_bootfs_mv(FILE *fp, struct bcm4908img_info *info, int argc
  	return -ENOENT;
  }
  
-+static int bcm4908img_bootfs_add(FILE *fp, struct bcm4908img_info *info, int argc, char **argv) {
++static int bcm4908img_bootfs_add(FILE *fp, struct bcm4908img_info *info, int argc, char **argv)
++{
 +	const size_t eb_size = 0x20000;
 +	struct jffs2_unknown_node node;
 +	struct jffs2_raw_dirent dirent;
@@ -194,6 +198,7 @@ index 240fe89..190c4fa 100644
 +	const char *dstname;
 +	FILE *srcfp;
 +	uint8_t *filebuf = NULL;
++	long srcsize;
 +	size_t filesize;
 +	size_t offset, last_end;
 +	uint32_t max_ino = 1;
@@ -202,7 +207,8 @@ index 240fe89..190c4fa 100644
 +	int err = 0;
 +
 +	if (argc - optind < 2) {
-+		fprintf(stderr, "Not enough arguments passed (expected: add <src_file> <dst_name>)\n");
++		fprintf(stderr,
++			"Not enough arguments passed (expected: add <src_file> <dst_name>)\n");
 +		return -EINVAL;
 +	}
 +	srcpath = argv[optind++];
@@ -218,9 +224,18 @@ index 240fe89..190c4fa 100644
 +		fprintf(stderr, "Failed to open %s\n", srcpath);
 +		return -errno;
 +	}
-+	fseek(srcfp, 0, SEEK_END);
-+	filesize = ftell(srcfp);
-+	fseek(srcfp, 0, SEEK_SET);
++	if (fseek(srcfp, 0, SEEK_END)) {
++		fprintf(stderr, "Failed to seek %s\n", srcpath);
++		fclose(srcfp);
++		return -EIO;
++	}
++	srcsize = ftell(srcfp);
++	if (srcsize < 0 || fseek(srcfp, 0, SEEK_SET)) {
++		fprintf(stderr, "Failed to determine size of %s\n", srcpath);
++		fclose(srcfp);
++		return -EIO;
++	}
++	filesize = (size_t)srcsize;
 +	filebuf = malloc(filesize ? filesize : 1);
 +	if (!filebuf) {
 +		fclose(srcfp);
@@ -249,6 +264,7 @@ index 240fe89..190c4fa 100644
 +		if (je16_to_cpu(node.magic) != JFFS2_MAGIC_BITMASK) {
 +			if (je16_to_cpu(node.magic) == 0xffff) {
 +				size_t next_eb = (offset + eb_size) & ~(eb_size - 1);
++
 +				offset = (next_eb > offset) ? next_eb : offset + 4;
 +				continue;
 +			}
@@ -257,17 +273,25 @@ index 240fe89..190c4fa 100644
 +		totlen = je32_to_cpu(node.totlen);
 +		if (totlen < sizeof(node) || offset + totlen > info->rootfs_offset)
 +			break;
-+		if (je16_to_cpu(node.nodetype) == JFFS2_NODETYPE_DIRENT && totlen >= sizeof(dirent)) {
++		if (je16_to_cpu(node.nodetype) == JFFS2_NODETYPE_DIRENT &&
++		    totlen >= sizeof(dirent)) {
++			size_t rem = sizeof(dirent) - sizeof(node);
++
 +			memcpy(&dirent, &node, sizeof(node));
-+			if (fread((uint8_t *)&dirent + sizeof(node), 1, sizeof(dirent) - sizeof(node), fp) == sizeof(dirent) - sizeof(node)) {
++			if (fread((uint8_t *)&dirent + sizeof(node), 1, rem, fp) == rem) {
 +				uint32_t ino = je32_to_cpu(dirent.ino);
++
 +				if (ino > max_ino)
 +					max_ino = ino;
 +			}
-+		} else if (je16_to_cpu(node.nodetype) == JFFS2_NODETYPE_INODE && totlen >= sizeof(inode)) {
++		} else if (je16_to_cpu(node.nodetype) == JFFS2_NODETYPE_INODE &&
++			   totlen >= sizeof(inode)) {
++			size_t rem = sizeof(inode) - sizeof(node);
++
 +			memcpy(&inode, &node, sizeof(node));
-+			if (fread((uint8_t *)&inode + sizeof(node), 1, sizeof(inode) - sizeof(node), fp) == sizeof(inode) - sizeof(node)) {
++			if (fread((uint8_t *)&inode + sizeof(node), 1, rem, fp) == rem) {
 +				uint32_t ino = je32_to_cpu(inode.ino);
++
 +				if (ino > max_ino)
 +					max_ino = ino;
 +			}
@@ -316,6 +340,7 @@ index 240fe89..190c4fa 100644
 +	off = 0;
 +	do {
 +		size_t chunk = (filesize - off > 4096) ? 4096 : (filesize - off);
++
 +		totlen = sizeof(inode) + chunk;
 +		aligned = (totlen + 3) & ~3;
 +		if ((pos % eb_size) + aligned > eb_size)
@@ -359,7 +384,7 @@ index 240fe89..190c4fa 100644
 +		goto out;
 +	info->tail.crc32 = cpu_to_le32(info->crc32);
 +	if (fseek(fp, -sizeof(struct bcm4908img_tail), SEEK_END) ||
-+	    fwrite(&info->tail, 1, sizeof(struct bcm4908img_tail), fp) != sizeof(struct bcm4908img_tail)) {
++	    fwrite(&info->tail, 1, sizeof(info->tail), fp) != sizeof(info->tail)) {
 +		err = -EIO;
 +		goto out;
 +	}
@@ -374,7 +399,7 @@ index 240fe89..190c4fa 100644
  static int bcm4908img_bootfs(int argc, char **argv) {
  	struct bcm4908img_info info;
  	const char *pathname = NULL;
-@@ -946,7 +1222,7 @@ static int bcm4908img_bootfs(int argc, char **argv) {
+@@ -946,7 +1247,7 @@ static int bcm4908img_bootfs(int argc, char **argv) {
  	}
  	cmd = argv[optind++];
  
@@ -383,7 +408,7 @@ index 240fe89..190c4fa 100644
  	fp = bcm4908img_open(pathname, mode);
  	if (!fp) {
  		fprintf(stderr, "Failed to open BCM4908 image\n");
-@@ -964,6 +1240,8 @@ static int bcm4908img_bootfs(int argc, char **argv) {
+@@ -964,6 +1265,8 @@ static int bcm4908img_bootfs(int argc, char **argv) {
  		err = bcm4908img_bootfs_ls(fp, &info);
  	} else if (!strcmp(cmd, "mv")) {
  		err = bcm4908img_bootfs_mv(fp, &info, argc, argv);
@@ -392,12 +417,13 @@ index 240fe89..190c4fa 100644
  	} else {
  		err = -EINVAL;
  		fprintf(stderr, "Unsupported bootfs command: %s\n", cmd);
-@@ -975,6 +1253,255 @@ out:
+@@ -975,6 +1278,297 @@ out:
  	return err;
  }
  
 +static int bcm4908img_jffs2_name_matches(const uint8_t *name, size_t nsize,
-+					  const char *pattern, size_t target_len) {
++					 const char *pattern, size_t target_len)
++{
 +	size_t plen = strlen(pattern);
 +
 +	if (nsize != target_len)
@@ -409,13 +435,87 @@ index 240fe89..190c4fa 100644
 +	return !memcmp(name, pattern, nsize);
 +}
 +
-+static int bcm4908img_jffs2mv(int argc, char **argv) {
++static int bcm4908img_jffs2_update_summary(uint8_t *eb, size_t eb_size,
++					   const char *oldname, const char *newname,
++					   size_t target_len)
++{
++	struct jffs2_sum_marker *sm = (struct jffs2_sum_marker *)(eb + eb_size - sizeof(*sm));
++	struct jffs2_raw_summary *rs;
++	uint32_t sum_off, sum_totlen, nsum, idx;
++	size_t spos, send;
++	int sum_mod = 0;
++
++	if (je32_to_cpu(sm->magic) != JFFS2_SUM_MAGIC)
++		return 0;
++
++	sum_off = je32_to_cpu(sm->offset);
++	if (sum_off > eb_size - sizeof(*sm) - sizeof(*rs))
++		return 0;
++
++	rs = (struct jffs2_raw_summary *)(eb + sum_off);
++	sum_totlen = je32_to_cpu(rs->totlen);
++	if (je16_to_cpu(rs->magic) != JFFS2_MAGIC_BITMASK ||
++	    je16_to_cpu(rs->nodetype) != JFFS2_NODETYPE_SUMMARY ||
++	    sum_totlen < sizeof(*rs) || sum_off + sum_totlen > eb_size)
++		return 0;
++
++	spos = sum_off + sizeof(*rs);
++	send = sum_off + sum_totlen;
++	nsum = je32_to_cpu(rs->sum_num);
++
++	for (idx = 0; idx < nsum && spos + sizeof(jint16_t) <= send; idx++) {
++		uint16_t nt = le16_to_cpu(*(const uint16_t *)(eb + spos));
++
++		if (nt == JFFS2_NODETYPE_INODE) {
++			if (spos + sizeof(struct jffs2_sum_inode_flash) > send)
++				break;
++			spos += sizeof(struct jffs2_sum_inode_flash);
++		} else if (nt == JFFS2_NODETYPE_DIRENT) {
++			struct jffs2_sum_dirent_flash *sd =
++				(struct jffs2_sum_dirent_flash *)(eb + spos);
++
++			if (spos + sizeof(*sd) > send || spos + sizeof(*sd) + sd->nsize > send)
++				break;
++			if (je32_to_cpu(sd->ino) != 0 &&
++			    bcm4908img_jffs2_name_matches(sd->name, sd->nsize,
++							  oldname, target_len)) {
++				memcpy(sd->name, newname, target_len);
++				sum_mod = 1;
++			}
++			spos += sizeof(*sd) + sd->nsize;
++		} else if (nt == JFFS2_NODETYPE_XATTR) {
++			if (spos + sizeof(struct jffs2_sum_xattr_flash) > send)
++				break;
++			spos += sizeof(struct jffs2_sum_xattr_flash);
++		} else if (nt == JFFS2_NODETYPE_XREF) {
++			if (spos + sizeof(struct jffs2_sum_xref_flash) > send)
++				break;
++			spos += sizeof(struct jffs2_sum_xref_flash);
++		} else {
++			break;
++		}
++	}
++
++	if (sum_mod) {
++		uint32_t scrc = bcm4908img_crc32(0, eb + sum_off + sizeof(*rs),
++						 sum_totlen - sizeof(*rs));
++		uint32_t ncrc = bcm4908img_crc32(0, rs, sizeof(*rs) - 8);
++
++		rs->sum_crc = cpu_to_je32(scrc);
++		rs->node_crc = cpu_to_je32(ncrc);
++	}
++
++	return sum_mod;
++}
++
++static int bcm4908img_jffs2mv(int argc, char **argv)
++{
 +	const size_t eb_size = 0x20000;
 +	const size_t scan_limit = 0x00800000;
 +	const char *pathname = NULL;
 +	const char *oldname;
 +	const char *newname;
-+	size_t target_len;
++	size_t old_len, target_len;
 +	struct stat st;
 +	uint8_t *eb = NULL;
 +	FILE *fp = NULL;
@@ -423,6 +523,7 @@ index 240fe89..190c4fa 100644
 +	int renamed = 0;
 +	int c, err = 0;
 +
++	optind = 2;
 +	while ((c = getopt(argc, argv, "i:")) != -1) {
 +		switch (c) {
 +		case 'i':
@@ -438,16 +539,32 @@ index 240fe89..190c4fa 100644
 +
 +	oldname = argv[optind++];
 +	newname = argv[optind++];
++	old_len = strlen(oldname);
 +	target_len = strlen(newname);
++	if (old_len == 0 || target_len == 0 || target_len > 255) {
++		fprintf(stderr, "Invalid filename length for jffs2mv\n");
++		return -EINVAL;
++	}
++	if (oldname[old_len - 1] != '*' && old_len != target_len) {
++		fprintf(stderr,
++			"In-place jffs2mv requires matching filename lengths (%zu != %zu)\n",
++			old_len, target_len);
++		return -EINVAL;
++	}
 +
 +	fp = fopen(pathname, "r+");
 +	if (!fp) {
 +		fprintf(stderr, "Failed to open %s\n", pathname);
-+		return -EACCES;
++		return -errno;
 +	}
 +
 +	if (fstat(fileno(fp), &st)) {
 +		err = -errno;
++		goto out;
++	}
++	if (st.st_size <= 0) {
++		fprintf(stderr, "Empty or invalid input file %s\n", pathname);
++		err = -EINVAL;
 +		goto out;
 +	}
 +	file_size = (size_t)st.st_size;
@@ -489,9 +606,12 @@ index 240fe89..190c4fa 100644
 +
 +				if (je32_to_cpu(d->ino) != 0 &&
 +				    sizeof(*d) + d->nsize <= totlen &&
-+				    bcm4908img_jffs2_name_matches(d->name, d->nsize, oldname, target_len)) {
++				    bcm4908img_jffs2_name_matches(d->name, d->nsize,
++								  oldname, target_len)) {
++					uint32_t crc = bcm4908img_crc32(0, newname, target_len);
++
 +					memcpy(d->name, newname, target_len);
-+					d->name_crc = cpu_to_je32(bcm4908img_crc32(0, newname, target_len));
++					d->name_crc = cpu_to_je32(crc);
 +					modified = 1;
 +					renamed++;
 +				}
@@ -500,66 +620,9 @@ index 240fe89..190c4fa 100644
 +			pos += (totlen + 0x03) & ~0x03;
 +		}
 +
-+		if (eb_len == eb_size) {
-+			struct jffs2_sum_marker *sm = (struct jffs2_sum_marker *)(eb + eb_size - sizeof(*sm));
-+
-+			if (je32_to_cpu(sm->magic) == JFFS2_SUM_MAGIC) {
-+				uint32_t sum_off = je32_to_cpu(sm->offset);
-+
-+				if (sum_off <= eb_size - sizeof(*sm) - sizeof(struct jffs2_raw_summary)) {
-+					struct jffs2_raw_summary *rs = (struct jffs2_raw_summary *)(eb + sum_off);
-+					uint32_t sum_totlen = je32_to_cpu(rs->totlen);
-+
-+					if (je16_to_cpu(rs->magic) == JFFS2_MAGIC_BITMASK &&
-+					    je16_to_cpu(rs->nodetype) == JFFS2_NODETYPE_SUMMARY &&
-+					    sum_totlen >= sizeof(*rs) &&
-+					    sum_off + sum_totlen <= eb_size) {
-+						size_t spos = sum_off + sizeof(*rs);
-+						size_t send = sum_off + sum_totlen;
-+						uint32_t nsum = je32_to_cpu(rs->sum_num);
-+						uint32_t idx;
-+						int sum_mod = 0;
-+
-+						for (idx = 0; idx < nsum && spos + sizeof(jint16_t) <= send; idx++) {
-+							uint16_t nt = le16_to_cpu(*(const uint16_t *)(eb + spos));
-+
-+							if (nt == JFFS2_NODETYPE_INODE) {
-+								if (spos + sizeof(struct jffs2_sum_inode_flash) > send)
-+									break;
-+								spos += sizeof(struct jffs2_sum_inode_flash);
-+							} else if (nt == JFFS2_NODETYPE_DIRENT) {
-+								struct jffs2_sum_dirent_flash *sd = (struct jffs2_sum_dirent_flash *)(eb + spos);
-+
-+								if (spos + sizeof(*sd) > send || spos + sizeof(*sd) + sd->nsize > send)
-+									break;
-+								if (je32_to_cpu(sd->ino) != 0 &&
-+								    bcm4908img_jffs2_name_matches(sd->name, sd->nsize, oldname, target_len)) {
-+									memcpy(sd->name, newname, target_len);
-+									sum_mod = 1;
-+									modified = 1;
-+								}
-+								spos += sizeof(*sd) + sd->nsize;
-+							} else if (nt == JFFS2_NODETYPE_XATTR) {
-+								if (spos + sizeof(struct jffs2_sum_xattr_flash) > send)
-+									break;
-+								spos += sizeof(struct jffs2_sum_xattr_flash);
-+							} else if (nt == JFFS2_NODETYPE_XREF) {
-+								if (spos + sizeof(struct jffs2_sum_xref_flash) > send)
-+									break;
-+								spos += sizeof(struct jffs2_sum_xref_flash);
-+							} else {
-+								break;
-+							}
-+						}
-+
-+						if (sum_mod) {
-+							rs->sum_crc = cpu_to_je32(bcm4908img_crc32(0, eb + sum_off + sizeof(*rs), sum_totlen - sizeof(*rs)));
-+							rs->node_crc = cpu_to_je32(bcm4908img_crc32(0, rs, sizeof(*rs) - 8));
-+						}
-+					}
-+				}
-+			}
-+		}
++		if (eb_len == eb_size &&
++		    bcm4908img_jffs2_update_summary(eb, eb_size, oldname, newname, target_len))
++			modified = 1;
 +
 +		if (modified) {
 +			if (fseek(fp, eb_off, SEEK_SET) || fwrite(eb, 1, eb_len, fp) != eb_len) {
@@ -570,7 +633,8 @@ index 240fe89..190c4fa 100644
 +	}
 +
 +	if (!renamed) {
-+		fprintf(stderr, "No JFFS2 dirent matching %s found in first %zu bytes\n", oldname, max_off);
++		fprintf(stderr, "No JFFS2 dirent matching %s found in first %zu bytes\n",
++			oldname, max_off);
 +		err = -ENOENT;
 +	} else {
 +		printf("Renamed %d JFFS2 dirent(s) to %s\n", renamed, newname);
@@ -583,7 +647,8 @@ index 240fe89..190c4fa 100644
 +	return err;
 +}
 +
-+static int bcm4908img_jffs2crc(int argc, char **argv) {
++static int bcm4908img_jffs2crc(int argc, char **argv)
++{
 +	const char *pathname = NULL;
 +	struct bcm4908img_tail tail;
 +	struct stat st;
@@ -592,6 +657,8 @@ index 240fe89..190c4fa 100644
 +	uint32_t crc32 = 0xffffffff;
 +	size_t remain;
 +	int c;
++
++	optind = 2;
 +
 +	while ((c = getopt(argc, argv, "i:")) != -1) {
 +		switch (c) {
@@ -648,7 +715,7 @@ index 240fe89..190c4fa 100644
  /**************************************************
   * Start
   **************************************************/
-@@ -1002,6 +1529,11 @@ static void usage() {
+@@ -1002,6 +1596,11 @@ static void usage() {
  	printf("\t-i <file>\t\t\t\tinput BCM490 image\n");
  	printf("\tls\t\t\t\t\tlist bootfs files\n");
  	printf("\tmv <source> <dest>\t\t\trename bootfs file\n");
@@ -660,7 +727,7 @@ index 240fe89..190c4fa 100644
  }
  
  int main(int argc, char **argv) {
-@@ -1015,6 +1547,10 @@ int main(int argc, char **argv) {
+@@ -1015,6 +1614,10 @@ int main(int argc, char **argv) {
  			return bcm4908img_extract(argc, argv);
  		else if (!strcmp(argv[1], "bootfs"))
  			return bcm4908img_bootfs(argc, argv);

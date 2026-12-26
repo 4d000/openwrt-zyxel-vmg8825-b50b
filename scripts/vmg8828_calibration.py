@@ -182,8 +182,20 @@ def load_elf_bytes(data: bytes):
     return data, sections, names
 
 
+def bcm_crc32(data: bytes, crc: int = 0xFFFFFFFF) -> int:
+    """Broadcom raw IEEE 802.3 CRC32 (initial 0xffffffff, no final inversion)."""
+    return (zlib.crc32(data, crc ^ 0xFFFFFFFF) ^ 0xFFFFFFFF) & 0xFFFFFFFF
+
+
+def zyxel_checksum(data: bytes) -> int:
+    """Zyxel 16-bit folded byte-sum checksum (`zyxelChecksum` in addvtoken)."""
+    total = sum(data) & 0xFFFFFFFF
+    return ((total >> 16) + total) & 0xFFFF
+
+
 def load_elf(path):
-    return load_elf_bytes(open(path, "rb").read())
+    with open(path, "rb") as f:
+        return load_elf_bytes(f.read())
 
 
 class Firmware:
@@ -323,14 +335,30 @@ def render(sections):
 
 def load_from_oem(oem_path: str):
     """Extract dhd.ko, bcm43664_map.bin, and decompressed vmlinux directly from a VMG8828 OEM .bin."""
-    data = open(oem_path, "rb").read()
+    with open(oem_path, "rb") as f:
+        data = f.read()
     if len(data) > 1024:
-        _, ver, chip, _, _ = struct.unpack_from("<5I", data, len(data) - 1024)
+        trailer = data[-1024:]
+        img_crc, ver, chip, _, _ = struct.unpack_from("<5I", trailer, 0)
         if ver == 0x00005732 and chip == 0x00063138:
-            product = data[len(data) - 1024 + 0x14 : len(data) - 1024 + 0x34].split(b"\x00", 1)[0].decode("ascii", "replace")
+            expected_hdr_sum = struct.unpack_from("<H", trailer, 0x3FE)[0]
+            actual_hdr_sum = zyxel_checksum(trailer[:0x3FE])
+            if actual_hdr_sum != expected_hdr_sum:
+                sys.exit(
+                    f"ERROR: {oem_path} has invalid vZyToken header checksum "
+                    f"(0x{actual_hdr_sum:04x} != 0x{expected_hdr_sum:04x})."
+                )
+            payload = data[:-1024]
+            actual_crc = bcm_crc32(payload)
+            if actual_crc != img_crc:
+                sys.exit(
+                    f"ERROR: {oem_path} has invalid vZyToken image CRC32 "
+                    f"(0x{actual_crc:08x} != 0x{img_crc:08x})."
+                )
+            product = trailer[0x14:0x34].split(b"\x00", 1)[0].decode("ascii", "replace")
             if product and product != "VMG8828-B50B":
                 sys.exit(f"ERROR: {oem_path} is for {product!r}, not 'VMG8828-B50B'.")
-            data = data[:-1024]
+            data = payload
 
     needed = ["lib/modules/3.4.11/dhd.ko", "etc/wlan/bcm43664_map.bin", "vmlinux.lz"]
     found = extract_jffs2_paths(data, needed)
@@ -370,8 +398,10 @@ def main():
         if not (args.ko and args.map and args.kernel):
             ap.error("Specify either --oem <VMG8828_OEM.bin> OR all three of --ko, --map, and --kernel")
         ko_src = args.ko
-        base_map = open(args.map, "rb").read()
-        kernel = open(args.kernel, "rb").read()
+        with open(args.map, "rb") as f:
+            base_map = f.read()
+        with open(args.kernel, "rb") as f:
+            kernel = f.read()
 
     fw = Firmware(ko_src)
     fields = build_fields(fw)
@@ -384,7 +414,8 @@ def main():
                  % (srom_5g.get("devid"), srom_2g.get("devid")))
 
     text = render([(1, srom_5g, args.mac_5g), (2, srom_2g, args.mac_2g)])
-    open(args.output, "w").write(text)
+    with open(args.output, "w", encoding="ascii") as f:
+        f.write(text)
     print("%s: %d vars (5G) + %d vars (2G)" %
           (args.output, len(srom_5g), len(srom_2g)))
 

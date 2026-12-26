@@ -5,7 +5,7 @@ START=99
 start() {
 	ETH_IRQ=$(awk -F: '/eth0/{gsub(/ /,"",$1); print $1; exit}' /proc/interrupts)
 	[ -n "$ETH_IRQ" ] && [ -w "/proc/irq/$ETH_IRQ/smp_affinity" ] && echo 2 > "/proc/irq/$ETH_IRQ/smp_affinity" 2>/dev/null || true
-	for WIRQ in $(awk -F: '/brcmf_pcie/{gsub(/ /,"",$1); print $1}' /proc/interrupts); do
+	awk -F: '/brcmf_pcie/{gsub(/ /,"",$1); print $1}' /proc/interrupts | while read -r WIRQ; do
 		[ -w "/proc/irq/$WIRQ/smp_affinity" ] && echo 1 > "/proc/irq/$WIRQ/smp_affinity" 2>/dev/null || true
 	done
 	(sleep 5; [ -w /sys/class/net/eth0/queues/rx-0/rps_cpus ] && echo 1 > /sys/class/net/eth0/queues/rx-0/rps_cpus) </dev/null >/dev/null 2>&1 &

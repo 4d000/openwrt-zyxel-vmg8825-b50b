@@ -37,11 +37,11 @@ EOF
 
 show_status() {
 	if [ "$BOARD" = "zyxel,vmg8828-b50b" ]; then
-		fw_files="brcmfmac4366c-pcie.bin"
+		set -- brcmfmac4366c-pcie.bin
 	else
-		fw_files="brcmfmac4366c-pcie.bin brcmfmac43602-pcie.bin"
+		set -- brcmfmac4366c-pcie.bin brcmfmac43602-pcie.bin
 	fi
-	for f in $fw_files; do
+	for f in "$@"; do
 		p="$FW_DIR/$f"
 		if [ -f "$p" ]; then
 			sz=$(wc -c < "$p")
