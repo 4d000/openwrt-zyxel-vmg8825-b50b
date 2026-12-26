@@ -1,0 +1,489 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 4d000
+"""Offline deterministic unit tests for Zyxel VMG8825-B50B / VMG8828-B50B Python tools."""
+
+import importlib.util
+import lzma
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_module(name: str, rel_path: str):
+    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / rel_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+addvtoken = load_module("addvtoken", "openwrt-overlay/scripts/addvtoken.py")
+factory = load_module("vmg8825_factory_builder", "scripts/vmg8825_factory_builder.py")
+calib = load_module("vmg8828_calibration", "scripts/vmg8828_calibration.py")
+
+
+def make_synthetic_vmlinux_lz(board_compat: bytes) -> bytes:
+    """Create a minimal 20-byte Broadcom header + LZMA payload containing a DTB compat string."""
+    raw = b"\x00" * 64 + board_compat + b"\x00" * 64
+    return b"\x00" * 20 + lzma.compress(raw, format=lzma.FORMAT_ALONE)
+
+
+def make_synthetic_cferam(board_marker: bytes, size: int = 70000) -> bytes:
+    """Create a minimal synthetic cferam binary large enough for size validation."""
+    return board_marker + b"\x00" * (size - len(board_marker))
+
+
+def make_synthetic_openwrt_bin(board_compat: bytes) -> bytes:
+    """Create a minimal OpenWrt squashfs.bin (JFFS2 bootfs + UBI# + 20-byte WFI trailer)."""
+    vmlinux_lz = make_synthetic_vmlinux_lz(board_compat)
+    bootfs = factory.make_jffs2_bootfs(
+        [("1-openwrt", b""), ("vmlinux.lz", vmlinux_lz)],
+        pad_size=factory.ERASE_SIZE * 2,
+    )
+    ubi = b"UBI#" + b"\xaa" * (factory.ERASE_SIZE - 4)
+    payload = bootfs + ubi
+    trailer = addvtoken.build_zyxel_vtoken(payload, zyxel_ext=False)
+    return payload + trailer
+
+
+def make_synthetic_oem_bin(
+    product: str,
+    fw_version: str,
+    model_id: str,
+    cferam_bin: bytes,
+    cferam_name: str = "cferam.001",
+) -> bytes:
+    """Create a minimal Zyxel OEM .bin (JFFS2 with cferam + 1024-byte vZyToken trailer)."""
+    bootfs = factory.make_jffs2_bootfs(
+        [(cferam_name, cferam_bin)],
+        pad_size=factory.ERASE_SIZE * 2,
+    )
+    trailer = factory.build_vzytoken(
+        bootfs,
+        product=product,
+        fw_version=fw_version,
+        model_id=model_id,
+    )
+    return bootfs + trailer
+
+
+def make_nested_jffs2(files: dict) -> bytes:
+    """Build a minimal little-endian JFFS2 image with nested directories and regular files."""
+    out = bytearray()
+    next_ino = 2
+    dir_inos = {"": 1}
+
+    def align4():
+        rem = len(out) & 3
+        if rem:
+            out.extend(b"\xff" * (4 - rem))
+
+    def emit_dirent(pino: int, ino: int, name: str, ftype: int):
+        name_b = name.encode("ascii")
+        totlen = 40 + len(name_b)
+        hdr = struct.pack("<HHI", factory.JFFS2_MAGIC_BITMASK, factory.JFFS2_NODETYPE_DIRENT, totlen)
+        hdr_crc = factory.jffs2_crc32(hdr)
+        body = struct.pack("<IIIIBBH", pino, 1, ino, 0, len(name_b), ftype, 0)
+        node_crc = factory.jffs2_crc32(hdr + struct.pack("<I", hdr_crc) + body)
+        name_crc = factory.jffs2_crc32(name_b)
+        out.extend(hdr + struct.pack("<I", hdr_crc) + body + struct.pack("<II", node_crc, name_crc) + name_b)
+        align4()
+
+    def ensure_dir(path_parts):
+        nonlocal next_ino
+        cur = ""
+        pino = 1
+        for part in path_parts:
+            nxt = f"{cur}/{part}" if cur else part
+            if nxt not in dir_inos:
+                ino = next_ino
+                next_ino += 1
+                dir_inos[nxt] = ino
+                emit_dirent(pino, ino, part, factory.DT_DIR)
+            pino = dir_inos[nxt]
+            cur = nxt
+        return pino
+
+    for rel_path, spec in files.items():
+        if isinstance(spec, tuple):
+            data, compr = spec
+        else:
+            data, compr = spec, factory.JFFS2_COMPR_NONE
+        parts = rel_path.strip("/").split("/")
+        pino = ensure_dir(parts[:-1])
+        ino = next_ino
+        next_ino += 1
+        emit_dirent(pino, ino, parts[-1], factory.DT_REG)
+
+        if compr == factory.JFFS2_COMPR_ZLIB:
+            raw = zlib.compress(data)
+        elif compr == factory.JFFS2_COMPR_ZERO:
+            raw = b""
+        else:
+            raw = data
+        totlen = 68 + len(raw)
+        hdr = struct.pack("<HHI", factory.JFFS2_MAGIC_BITMASK, factory.JFFS2_NODETYPE_INODE, totlen)
+        hdr_crc = factory.jffs2_crc32(hdr)
+        meta = struct.pack(
+            "<IIHHIIIIIIIIBBH",
+            ino, 1, 0o100644, 0, 0, len(data), 0, 0, 0, 0, len(raw), len(data), compr, 0, 0,
+        )
+        prefix = hdr + struct.pack("<I", hdr_crc) + meta
+        out.extend(prefix + struct.pack("<II", factory.jffs2_crc32(raw), factory.jffs2_crc32(prefix)) + raw)
+        align4()
+
+    pad = (factory.ERASE_SIZE - (len(out) % factory.ERASE_SIZE)) % factory.ERASE_SIZE
+    out.extend(b"\xff" * pad)
+    return bytes(out)
+
+
+class TestAddVToken(unittest.TestCase):
+    def test_crc_and_checksum_parity(self):
+        sample = b"Broadcom BCM63138 Zyxel VMG8825-B50B test payload" * 17
+        self.assertEqual(addvtoken.bcm_crc32(sample), factory.bcm_crc32(sample))
+        self.assertEqual(addvtoken.bcm_crc32(sample), calib.bcm_crc32(sample))
+        self.assertEqual(addvtoken.zyxel_checksum(sample), factory.zyxel_checksum(sample))
+        self.assertEqual(addvtoken.zyxel_checksum(sample), calib.zyxel_checksum(sample))
+
+    def test_wfi_20_byte_trailer(self):
+        payload = b"\x11\x22\x33\x44" * 256
+        trailer = addvtoken.build_zyxel_vtoken(payload, zyxel_ext=False)
+        self.assertEqual(len(trailer), 20)
+        info = factory.parse_vzytoken(payload + trailer)
+        self.assertEqual(info["format"], "bcm4908img")
+        self.assertTrue(info["crc_ok"])
+
+    def test_zyxel_1024_byte_trailer_roundtrip(self):
+        payload = b"\x55\xaa" * 1024
+        trailer = addvtoken.build_zyxel_vtoken(
+            payload,
+            product_name="VMG8828-B50B",
+            fw_version="V5.17(ABRF.0)b9",
+            model_id="4556",
+            kernel_data=payload,
+            zyxel_ext=True,
+        )
+        self.assertEqual(len(trailer), 1024)
+        info = factory.parse_vzytoken(payload + trailer)
+        self.assertEqual(info["format"], "zyxel-ras")
+        self.assertEqual(info["product"], "VMG8828-B50B")
+        self.assertEqual(info["fw_version"], "V5.17(ABRF.0)b9")
+        self.assertEqual(info["model_id"], "4556")
+        self.assertTrue(info["crc_ok"])
+        self.assertTrue(info["hdr_sum_ok"])
+
+    def test_invalid_inputs_raise(self):
+        with self.assertRaises(ValueError):
+            addvtoken.build_zyxel_vtoken(b"abc", flashtype="INVALID")
+        with self.assertRaises(ValueError):
+            addvtoken.build_zyxel_vtoken(b"abc", model_id="45", zyxel_ext=True)
+
+    def test_cli_roundtrip(self):
+        with tempfile.TemporaryDirectory() as td:
+            inp = Path(td) / "in.bin"
+            out = Path(td) / "out.ras.bin"
+            inp.write_bytes(b"payload-data" * 100)
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "openwrt-overlay/scripts/addvtoken.py"),
+                    str(inp),
+                    str(out),
+                    "--kernelfile",
+                    str(inp),
+                    "--product",
+                    "VMG8825-B50B",
+                    "--model-id",
+                    "4543",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("image crc =", res.stdout)
+            info = factory.parse_vzytoken(out.read_bytes())
+            self.assertEqual(info["format"], "zyxel-ras")
+            self.assertEqual(info["model_id"], "4543")
+            self.assertTrue(info["crc_ok"])
+            self.assertTrue(info["hdr_sum_ok"])
+
+
+class TestFactoryBuilder(unittest.TestCase):
+    def test_jffs2_bootfs_roundtrip(self):
+        big = bytes(range(256)) * 40  # 10240 bytes (> 4096 chunk size)
+        img = factory.make_jffs2_bootfs(
+            [("1-openwrt", b""), ("cferam.000", big), ("vmlinux.lz", b"kernel-test")],
+            pad_size=factory.ERASE_SIZE * 2,
+        )
+        extracted = factory.extract_jffs2_files(img)
+        self.assertEqual(extracted["1-openwrt"], b"")
+        self.assertEqual(extracted["cferam.000"], big)
+        self.assertEqual(extracted["vmlinux.lz"], b"kernel-test")
+
+    def _run_factory(self, args):
+        return subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts/vmg8825_factory_builder.py"), *args],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_vmg8825_and_vmg8828_roundtrip(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            owrt_8825 = td / "owrt-8825.bin"
+            oem_8825 = td / "oem-8825.bin"
+            out_8825 = td / "out-8825.ras.bin"
+            owrt_8825.write_bytes(make_synthetic_openwrt_bin(b"zyxel,vmg8825-b50b\x00"))
+            oem_8825.write_bytes(
+                make_synthetic_oem_bin(
+                    "VMG8825-B50B", "V5.13(ABLZ.1)C0", "4543",
+                    make_synthetic_cferam(b"VMG8825_B50B"),
+                )
+            )
+            res = self._run_factory([
+                "--oem", str(oem_8825),
+                "--openwrt", str(owrt_8825),
+                "-o", str(out_8825),
+            ])
+            self.assertEqual(res.returncode, 0, res.stderr)
+            out_bytes = out_8825.read_bytes()
+            info = factory.parse_vzytoken(out_bytes)
+            self.assertEqual(info["format"], "zyxel-ras")
+            self.assertEqual(info["product"], "VMG8825-B50B")
+            self.assertEqual(info["model_id"], "4543")
+            self.assertTrue(info["crc_ok"])
+            self.assertTrue(info["hdr_sum_ok"])
+            boot_files = factory.extract_jffs2_files(out_bytes)
+            self.assertIn("1-openwrt", boot_files)
+            self.assertIn("cferam.000", boot_files)
+            self.assertIn("vmlinux.lz", boot_files)
+            self.assertEqual(factory.find_ubi_offset(out_bytes[:-1024]), factory.BOOTFS_SIZE)
+
+            # VMG8828-B50B auto-detected roundtrip
+            owrt_8828 = td / "owrt-8828.bin"
+            oem_8828 = td / "oem-8828.bin"
+            out_8828 = td / "out-8828.ras.bin"
+            owrt_8828.write_bytes(make_synthetic_openwrt_bin(b"zyxel,vmg8828-b50b\x00"))
+            oem_8828.write_bytes(
+                make_synthetic_oem_bin(
+                    "VMG8828-B50B", "V5.17(ABRF.0)b9", "4556",
+                    make_synthetic_cferam(b"VMG8828_B50B"),
+                )
+            )
+            res = self._run_factory([
+                "--oem", str(oem_8828),
+                "--openwrt", str(owrt_8828),
+                "-o", str(out_8828),
+            ])
+            self.assertEqual(res.returncode, 0, res.stderr)
+            info8 = factory.parse_vzytoken(out_8828.read_bytes())
+            self.assertEqual(info8["product"], "VMG8828-B50B")
+            self.assertEqual(info8["model_id"], "4556")
+            self.assertTrue(info8["crc_ok"])
+            self.assertTrue(info8["hdr_sum_ok"])
+
+    def test_cross_board_safety_rejections(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            owrt_8825 = td / "owrt-8825.bin"
+            owrt_8828 = td / "owrt-8828.bin"
+            oem_8825 = td / "oem-8825.bin"
+            oem_8828 = td / "oem-8828.bin"
+            cfe_8825 = td / "cfe-8825.bin"
+            cfe_8828 = td / "cfe-8828.bin"
+            out = td / "out.ras.bin"
+
+            owrt_8825.write_bytes(make_synthetic_openwrt_bin(b"zyxel,vmg8825-b50b\x00"))
+            owrt_8828.write_bytes(make_synthetic_openwrt_bin(b"zyxel,vmg8828-b50b\x00"))
+            cfe_8825_b = make_synthetic_cferam(b"VMG8825_B50B")
+            cfe_8828_b = make_synthetic_cferam(b"VMG8828_B50B")
+            cfe_8825.write_bytes(cfe_8825_b)
+            cfe_8828.write_bytes(cfe_8828_b)
+            oem_8825.write_bytes(make_synthetic_oem_bin("VMG8825-B50B", "V5.13(ABLZ.1)C0", "4543", cfe_8825_b))
+            oem_8828.write_bytes(make_synthetic_oem_bin("VMG8828-B50B", "V5.17(ABRF.0)b9", "4556", cfe_8828_b))
+
+            # 1. VMG8825 OEM + VMG8828 OpenWrt -> reject
+            r = self._run_factory(["--oem", str(oem_8825), "--openwrt", str(owrt_8828), "-o", str(out)])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("Board mismatch", r.stderr)
+
+            # 2. VMG8828 OEM + VMG8825 OpenWrt -> reject
+            r = self._run_factory(["--oem", str(oem_8828), "--openwrt", str(owrt_8825), "-o", str(out)])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("Board mismatch", r.stderr)
+
+            # 3. VMG8828 cferam + VMG8825 OpenWrt -> reject
+            r = self._run_factory(["--cferam", str(cfe_8828), "--openwrt", str(owrt_8825), "-o", str(out)])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("Board mismatch", r.stderr)
+
+            # 4. VMG8825 inputs + --brand vmg8828 -> reject
+            r = self._run_factory([
+                "--cferam", str(cfe_8825), "--openwrt", str(owrt_8825),
+                "--brand", "vmg8828", "-o", str(out),
+            ])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("--brand vmg8828", r.stderr)
+
+            # 5. VMG8828 inputs + --brand generic -> reject
+            r = self._run_factory([
+                "--cferam", str(cfe_8828), "--openwrt", str(owrt_8828),
+                "--brand", "generic", "-o", str(out),
+            ])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("no generic ABNY/454A variant", r.stderr)
+
+            # 6. Corrupted OEM CRC -> reject
+            bad_oem = bytearray(oem_8825.read_bytes())
+            bad_oem[0] ^= 0xFF
+            bad_oem_path = td / "bad-oem.bin"
+            bad_oem_path.write_bytes(bytes(bad_oem))
+            r = self._run_factory(["--oem", str(bad_oem_path), "--openwrt", str(owrt_8825), "-o", str(out)])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("CRC32/header checksum", r.stderr)
+
+    def test_make_tftp_elf(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            initramfs = td / "initramfs.bin"
+            elf = td / "vmlinux.elf"
+            initramfs.write_bytes(b"\xde\xad\xbe\xef" * 20000)
+            r = self._run_factory(["--make-tftp-elf", str(initramfs), "-o", str(elf)])
+            self.assertEqual(r.returncode, 0, r.stderr)
+            raw = elf.read_bytes()
+            self.assertTrue(raw.startswith(b"\x7fELF\x01\x01\x01\x61"))
+            e_type, e_machine, _ver, e_entry = struct.unpack_from("<HHII", raw, 16)
+            self.assertEqual(e_type, 2)
+            self.assertEqual(e_machine, 40)
+            self.assertEqual(e_entry, 0x04000000)
+
+
+class TestVMG8828Calibration(unittest.TestCase):
+    def test_jffs2_rtime_and_nested_extract(self):
+        # Single literal 'A' (0 repeats), literal 'B' (0 repeats), literal 'A' (repeat 2 -> copies 'B','A')
+        dec = calib.jffs2_rtime_decompress(bytes([65, 0, 66, 0, 65, 2]), 5)
+        self.assertEqual(dec, b"ABABA")
+
+        img = make_nested_jffs2({
+            "lib/modules/3.4.11/dhd.ko": (b"ELF-dhd-payload", factory.JFFS2_COMPR_ZLIB),
+            "etc/wlan/bcm43664_map.bin": (b"\x00" * 16, factory.JFFS2_COMPR_ZERO),
+            "vmlinux.lz": (b"RAW-vml", factory.JFFS2_COMPR_NONE),
+        })
+        found = calib.extract_jffs2_paths(
+            img,
+            ["lib/modules/3.4.11/dhd.ko", "etc/wlan/bcm43664_map.bin", "vmlinux.lz"],
+        )
+        self.assertEqual(found["lib/modules/3.4.11/dhd.ko"], b"ELF-dhd-payload")
+        self.assertEqual(found["etc/wlan/bcm43664_map.bin"], b"\x00" * 16)
+        self.assertEqual(found["vmlinux.lz"], b"RAW-vml")
+
+    def test_load_from_oem_valid_and_fail_closed_guards(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            fake_kernel = b"KERNEL-BYTES-1234567890" * 8
+            vml = b"\x00" * 20 + lzma.compress(fake_kernel, format=lzma.FORMAT_ALONE)
+            jffs2 = make_nested_jffs2({
+                "lib/modules/3.4.11/dhd.ko": b"FAKE-DHD-KO",
+                "etc/wlan/bcm43664_map.bin": b"FAKE-MAP",
+                "vmlinux.lz": vml,
+            })
+            trailer = factory.build_vzytoken(
+                jffs2, product="VMG8828-B50B", fw_version="V5.17(ABRF.0)b9", model_id="4556"
+            )
+            valid_oem = td / "valid.bin"
+            valid_oem.write_bytes(jffs2 + trailer)
+
+            ko, bmap, kern = calib.load_from_oem(str(valid_oem))
+            self.assertEqual(ko, b"FAKE-DHD-KO")
+            self.assertEqual(bmap, b"FAKE-MAP")
+            self.assertEqual(kern, fake_kernel)
+
+            # 1. Corrupted vZyToken header checksum -> SystemExit
+            bad_hdr = bytearray(jffs2 + trailer)
+            bad_hdr[-1] ^= 0xFF
+            p = td / "bad_hdr.bin"
+            p.write_bytes(bytes(bad_hdr))
+            with self.assertRaises(SystemExit) as cm:
+                calib.load_from_oem(str(p))
+            self.assertIn("header checksum", str(cm.exception))
+
+            # 2. Corrupted payload CRC32 (with valid header checksum) -> SystemExit
+            bad_crc = bytearray(jffs2 + trailer)
+            bad_crc[0] ^= 0xFF
+            p = td / "bad_crc.bin"
+            p.write_bytes(bytes(bad_crc))
+            with self.assertRaises(SystemExit) as cm:
+                calib.load_from_oem(str(p))
+            self.assertIn("image CRC32", str(cm.exception))
+
+            # 3. Wrong product name (VMG8825-B50B) -> SystemExit
+            wrong_prod_trailer = factory.build_vzytoken(
+                jffs2, product="VMG8825-B50B", fw_version="V5.13(ABLZ.1)C0", model_id="4543"
+            )
+            p = td / "wrong_prod.bin"
+            p.write_bytes(jffs2 + wrong_prod_trailer)
+            with self.assertRaises(SystemExit) as cm:
+                calib.load_from_oem(str(p))
+            self.assertIn("VMG8825-B50B", str(cm.exception))
+
+            # 4. Missing required files -> SystemExit
+            empty_jffs2 = make_nested_jffs2({"unrelated.txt": b"hi"})
+            empty_trailer = factory.build_vzytoken(
+                empty_jffs2, product="VMG8828-B50B", fw_version="V5.17(ABRF.0)b9", model_id="4556"
+            )
+            p = td / "missing_files.bin"
+            p.write_bytes(empty_jffs2 + empty_trailer)
+            with self.assertRaises(SystemExit) as cm:
+                calib.load_from_oem(str(p))
+            self.assertIn("Missing required files", str(cm.exception))
+
+            # 5. Truncated vmlinux.lz -> SystemExit
+            short_vml_jffs2 = make_nested_jffs2({
+                "lib/modules/3.4.11/dhd.ko": b"x",
+                "etc/wlan/bcm43664_map.bin": b"y",
+                "vmlinux.lz": b"short",
+            })
+            t5 = factory.build_vzytoken(
+                short_vml_jffs2, product="VMG8828-B50B", fw_version="V5.17(ABRF.0)b9", model_id="4556"
+            )
+            p = td / "short_vml.bin"
+            p.write_bytes(short_vml_jffs2 + t5)
+            with self.assertRaises(SystemExit) as cm:
+                calib.load_from_oem(str(p))
+            self.assertIn("unexpectedly small", str(cm.exception))
+
+            # 6. Corrupt LZMA inside vmlinux.lz -> SystemExit
+            bad_lzma_jffs2 = make_nested_jffs2({
+                "lib/modules/3.4.11/dhd.ko": b"x",
+                "etc/wlan/bcm43664_map.bin": b"y",
+                "vmlinux.lz": b"\x00" * 20 + b"not-valid-lzma-data",
+            })
+            t6 = factory.build_vzytoken(
+                bad_lzma_jffs2, product="VMG8828-B50B", fw_version="V5.17(ABRF.0)b9", model_id="4556"
+            )
+            p = td / "bad_lzma.bin"
+            p.write_bytes(bad_lzma_jffs2 + t6)
+            with self.assertRaises(SystemExit) as cm:
+                calib.load_from_oem(str(p))
+            self.assertIn("Failed to LZMA-decompress", str(cm.exception))
+
+    def test_render_format(self):
+        out = calib.render([
+            (1, {"devid": "0x43c5", "sromrev": "13"}, "aa:bb:cc:dd:ee:01"),
+            (2, {"devid": "0x43c4", "sromrev": "13"}, ""),
+        ])
+        self.assertIn("pcie/1/1/devid=0x43c5\n", out)
+        self.assertIn("pcie/1/1/ledbh9=0x88\n", out)
+        self.assertIn("pcie/1/1/macaddr=aa:bb:cc:dd:ee:01\n", out)
+        self.assertIn("pcie/2/1/devid=0x43c4\n", out)
+        self.assertNotIn("pcie/2/1/macaddr=", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
