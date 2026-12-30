@@ -33,9 +33,11 @@ jobs:
           sh -n \
             scripts/vmg8825-diag \
             scripts/vmg8825-extract-wifi-fw \
+            scripts/vmg8825-leds \
             scripts/vmg8825-upgrade \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-diag \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-extract-wifi-fw \
+            openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-leds \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-upgrade \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/board.d/01_leds \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/board.d/02_network \
@@ -57,6 +59,7 @@ jobs:
           shellcheck -s sh -S warning -e SC1091,SC2034,SC3043 \
             scripts/vmg8825-diag \
             scripts/vmg8825-extract-wifi-fw \
+            scripts/vmg8825-leds \
             scripts/vmg8825-upgrade \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/board.d/01_leds \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/board.d/02_network \
@@ -75,7 +78,7 @@ jobs:
 
       - name: Verify mirrored scripts and executable bits
         run: |
-          for name in vmg8825-diag vmg8825-extract-wifi-fw vmg8825-upgrade; do
+          for name in vmg8825-diag vmg8825-extract-wifi-fw vmg8825-leds vmg8825-upgrade; do
             cmp -s "scripts/$name" "openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/$name"
             test -x "scripts/$name"
             test -x "openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/$name"

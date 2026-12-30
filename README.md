@@ -20,6 +20,7 @@ Mainline **OpenWrt (Linux 6.18)** port for the **Zyxel VMG8825-B50B** (AC2200) a
 - **[Packages (`apk` Feeds) & Firmware Updates Guide](docs/PACKAGES_AND_UPDATES.md)** — How the pre-configured GitHub Pages `kmod-*` kernel module feed works, installing packages via `apk`, updating firmware with `vmg8825-upgrade`, and configuring GitHub Actions without wasting quota.
 - **[Optimization & Use Cases Guide](docs/OPTIMIZATION_AND_USE_CASES.md)** — Optional 2020 OEM Wi-Fi firmware boost, WireGuard / OpenVPN DCO VPN gateway, AdGuard Home, 5-port 802.1Q/QinQ/PPPoE hardware offload, and USB 3.0 NAS.
 - **[CPU Overclocking Guide](docs/OVERCLOCKING.md)** — Optional zero-drift boot-time overclocking (`1000` → `1250` / `1400 MHz`), pre-compiled OC release images, `vmg8825-upgrade --oc`, benchmarks, and Reset-button safe-boot recovery.
+- **[Hardware & Kernel Features Guide](docs/HARDWARE_AND_KERNEL_FEATURES.md)** — Live PVTMON `hwmon` thermal/voltage sensors, 50 MHz peripheral clocksource + dynamic `cpufreq` scaling, `vmg8825-leds` presets/thermal alert, and LuCI `collectd` graphs.
 - **[Hardware Reference & Tinkering Guide](docs/TINKERING_AND_HARDWARE.md)** — Exact 512 MiB NAND MTD layout, CFE serial console cheatsheet, PCIe/DSA/SFP/GPIO map, and live diagnostics (`vmg8825-diag`, `vmg8825_mrd_info.py`).
 - **[Contributing & Porting Guide](docs/CONTRIBUTING_AND_PORTING.md)** — Local builds (`./build.sh`), open roadmap (SFP SerDes, upstreaming to `openwrt/openwrt`), and porting sibling `BCM63138` routers.
 

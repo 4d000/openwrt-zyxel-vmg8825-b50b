@@ -1,0 +1,255 @@
+From: 4d000 <4d000@users.noreply.github.com>
+Subject: [PATCH] clocksource: add Broadcom BCM63138 50 MHz periph_clk timer clocksource
+
+Add a 30-bit free-running clocksource, sched_clock, and ARM delay_timer
+using Timer Channel 3 (TimerCtl3 +0x0c, TimerCnt3 +0x1c) in the BCM63138
+legacy UBUS timer block (TIMR_PHYS_BASE = 0xfffe8080, compatible
+"brcm,bcm6328-timer") clocked from the fixed 50 MHz periph_clk.
+
+- Rating 350 (> arm_global_timer's 300), 20 ns resolution, 21.47 s wrap.
+- Zero register overlap with bcm7038_wdt (+0x28..+0x2f) or syscon-reboot
+  (+0x34); uses of_iomap() without exclusive request_mem_region().
+- Self-verifying init probe confirms Timer 3 is ticking and auto-detects
+  count direction (up vs down).
+- Provides a wrap-safe 32-bit ARM delay_timer (raw_30bit << 2 at 4*rate)
+  so udelay() remains accurate across dynamic armpll cpufreq transitions.
+
+--- a/drivers/clocksource/Kconfig	2026-10-30 13:06:41.000000000 +0100
++++ b/drivers/clocksource/Kconfig	2026-12-30 21:23:38.127535565 +0100
+@@ -44,6 +44,18 @@
+ 	help
+ 	  Enables the support for the BCM Kona mobile timer driver.
+ 
++config BCM63138_PERIPH_TIMER
++	bool "Broadcom BCM63138 50 MHz peripheral timer clocksource"
++	depends on ARCH_BCMBCA || COMPILE_TEST
++	depends on HAS_IOMEM
++	select TIMER_OF
++	help
++	  Enables a 30-bit free-running 50 MHz periph_clk clocksource,
++	  sched_clock, and ARM delay timer using Timer Channel 3 of the
++	  BCM63138/BCM6328 legacy UBUS timer block (0xfffe8080). Required
++	  for drift-free timekeeping when scaling armpll dynamically via
++	  cpufreq.
++
+ config DAVINCI_TIMER
+ 	bool "Texas Instruments DaVinci timer driver" if COMPILE_TEST
+ 	help
+--- a/drivers/clocksource/Makefile	2026-10-30 13:06:41.000000000 +0100
++++ b/drivers/clocksource/Makefile	2026-12-30 21:23:38.141535382 +0100
+@@ -41,6 +41,7 @@
+ obj-$(CONFIG_VT8500_TIMER)	+= timer-vt8500.o
+ obj-$(CONFIG_NSPIRE_TIMER)	+= timer-zevio.o
+ obj-$(CONFIG_BCM_KONA_TIMER)	+= bcm_kona_timer.o
++obj-$(CONFIG_BCM63138_PERIPH_TIMER)	+= timer-bcm63138-periph.o
+ obj-$(CONFIG_CADENCE_TTC_TIMER)	+= timer-cadence-ttc.o
+ obj-$(CONFIG_CLKSRC_STM32)	+= timer-stm32.o
+ obj-$(CONFIG_CLKSRC_STM32_LP)	+= timer-stm32-lp.o
+--- a/drivers/clocksource/timer-bcm63138-periph.c	1970-01-01 01:00:00.000000000 +0100
++++ b/drivers/clocksource/timer-bcm63138-periph.c	2026-12-30 21:23:38.115535722 +0100
+@@ -0,0 +1,205 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Broadcom BCM63138 50 MHz peripheral timer clocksource
++ *
++ * Uses Timer Channel 3 in the legacy UBUS timer block (TIMR_PHYS_BASE =
++ * 0xfffe8080, compatible "brcm,bcm6328-timer") clocked from the fixed
++ * 50 MHz periph_clk, which is completely independent of armpll.
++ *
++ * This provides a drift-free 30-bit clocksource (rating 350, > arm_global_timer),
++ * sched_clock, and ARM delay_timer so armpll can scale dynamically via cpufreq
++ * without distorting wall-clock time or udelay().
++ *
++ * Register layout (shared with syscon-reboot at +0x34 and bcm7038_wdt at +0x28):
++ *   +0x0c: TimerCtl3 (bit 31 = TIMERENABLE, bit 30 = RSTCNTCLR, [29:0] = count)
++ *   +0x1c: TimerCnt3 ([29:0] = live 30-bit counter)
++ *   +0x20: TimerMask (bit 3 = TIMER3EN)
++ *   +0x24: TimerInts (bit 3 = TIMER3)
++ */
++
++#include <linux/bitops.h>
++#include <linux/clk.h>
++#include <linux/clocksource.h>
++#include <linux/delay.h>
++#include <linux/io.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/sched_clock.h>
++
++#define BCM63138_TIMER_CTL3		0x0c
++#define BCM63138_TIMER_CNT3		0x1c
++#define BCM63138_TIMER_MASK		0x20
++#define BCM63138_TIMER_INTS		0x24
++
++#define BCM63138_TIMER_ENABLE		BIT(31)
++#define BCM63138_TIMER_RSTCNTCLR	BIT(30)
++#define BCM63138_TIMER_COUNT_MASK	0x3fffffffU
++#define BCM63138_TIMER3_IRQ_BIT		BIT(3)
++
++#define BCM63138_TIMER_DEFAULT_RATE	50000000UL
++
++static void __iomem *bcm63138_timer_base;
++static void __iomem *bcm63138_timer_cnt_reg;
++
++static u64 notrace bcm63138_timer_read_up_raw(void)
++{
++	return readl_relaxed(bcm63138_timer_cnt_reg) & BCM63138_TIMER_COUNT_MASK;
++}
++
++static u64 notrace bcm63138_timer_read_down_raw(void)
++{
++	return ~readl_relaxed(bcm63138_timer_cnt_reg) & BCM63138_TIMER_COUNT_MASK;
++}
++
++static u64 bcm63138_cs_read_up(struct clocksource *cs)
++{
++	return bcm63138_timer_read_up_raw();
++}
++
++static u64 bcm63138_cs_read_down(struct clocksource *cs)
++{
++	return bcm63138_timer_read_down_raw();
++}
++
++static void bcm63138_timer_resume(struct clocksource *cs)
++{
++	u32 ctl = readl_relaxed(bcm63138_timer_base + BCM63138_TIMER_CTL3);
++
++	if (!(ctl & BCM63138_TIMER_ENABLE))
++		writel(BCM63138_TIMER_ENABLE | BCM63138_TIMER_COUNT_MASK,
++		       bcm63138_timer_base + BCM63138_TIMER_CTL3);
++}
++
++static struct clocksource bcm63138_periph_cs = {
++	.name	= "bcm63138_periph_timer",
++	.rating	= 350,
++	.mask	= CLOCKSOURCE_MASK(30),
++	.flags	= CLOCK_SOURCE_IS_CONTINUOUS,
++	.resume	= bcm63138_timer_resume,
++};
++
++#ifdef CONFIG_ARM
++/*
++ * arch/arm/lib/delay.c computes (get_cycles() - start) < cycles using 32-bit
++ * unsigned wrap arithmetic. Shifting the 30-bit hardware counter left by 2
++ * bits makes it wrap cleanly at 2^32 with an effective frequency of 4 * rate
++ * (200 MHz, 5 ns resolution) and zero wraparound glitches.
++ */
++static unsigned long bcm63138_delay_read_up(void)
++{
++	return (readl_relaxed(bcm63138_timer_cnt_reg) &
++		BCM63138_TIMER_COUNT_MASK) << 2;
++}
++
++static unsigned long bcm63138_delay_read_down(void)
++{
++	return (~readl_relaxed(bcm63138_timer_cnt_reg) &
++		BCM63138_TIMER_COUNT_MASK) << 2;
++}
++
++static struct delay_timer bcm63138_delay_timer;
++#endif
++
++static int __init bcm63138_periph_timer_init(struct device_node *np)
++{
++	struct clk *clk;
++	unsigned long rate = BCM63138_TIMER_DEFAULT_RATE;
++	u32 c1, c2, delta_up, delta_down;
++	bool counting_down;
++	int tries, ret;
++
++	if (!of_device_is_compatible(np, "brcm,bcm63138-timer") &&
++	    !of_machine_is_compatible("brcm,bcm63138"))
++		return -ENODEV;
++
++	if (bcm63138_timer_base)
++		return 0;
++
++	bcm63138_timer_base = of_iomap(np, 0);
++	if (!bcm63138_timer_base) {
++		pr_err("bcm63138-periph-timer: failed to map timer registers\n");
++		return -ENOMEM;
++	}
++	bcm63138_timer_cnt_reg = bcm63138_timer_base + BCM63138_TIMER_CNT3;
++
++	clk = of_clk_get(np, 0);
++	if (!IS_ERR(clk)) {
++		if (!clk_prepare_enable(clk)) {
++			unsigned long clk_rate = clk_get_rate(clk);
++
++			if (clk_rate)
++				rate = clk_rate;
++		}
++	}
++
++	/* Stop Timer 3, mask its interrupt, and clear any stale interrupt bit */
++	writel(0, bcm63138_timer_base + BCM63138_TIMER_CTL3);
++	writel(readl(bcm63138_timer_base + BCM63138_TIMER_MASK) &
++	       ~BCM63138_TIMER3_IRQ_BIT,
++	       bcm63138_timer_base + BCM63138_TIMER_MASK);
++	writel(BCM63138_TIMER3_IRQ_BIT,
++	       bcm63138_timer_base + BCM63138_TIMER_INTS);
++
++	/* Start Timer 3 as a free-running 30-bit periodic counter (RSTCNTCLR=0) */
++	writel(BCM63138_TIMER_ENABLE | BCM63138_TIMER_COUNT_MASK,
++	       bcm63138_timer_base + BCM63138_TIMER_CTL3);
++
++	/* Verify the counter is ticking and auto-detect count direction */
++	c1 = readl(bcm63138_timer_cnt_reg) & BCM63138_TIMER_COUNT_MASK;
++	c2 = c1;
++	for (tries = 0; tries < 10000; tries++) {
++		c2 = readl(bcm63138_timer_cnt_reg) & BCM63138_TIMER_COUNT_MASK;
++		if (c2 != c1)
++			break;
++		cpu_relax();
++	}
++
++	if (c2 == c1) {
++		pr_warn("bcm63138-periph-timer: Timer 3 did not advance, aborting\n");
++		writel(0, bcm63138_timer_base + BCM63138_TIMER_CTL3);
++		iounmap(bcm63138_timer_base);
++		bcm63138_timer_base = NULL;
++		bcm63138_timer_cnt_reg = NULL;
++		return -ENODEV;
++	}
++
++	delta_up = (c2 - c1) & BCM63138_TIMER_COUNT_MASK;
++	delta_down = (c1 - c2) & BCM63138_TIMER_COUNT_MASK;
++	counting_down = delta_down < delta_up;
++
++	bcm63138_periph_cs.read = counting_down ? bcm63138_cs_read_down :
++						  bcm63138_cs_read_up;
++
++	ret = clocksource_register_hz(&bcm63138_periph_cs, rate);
++	if (ret) {
++		pr_err("bcm63138-periph-timer: clocksource_register_hz failed (%d)\n",
++		       ret);
++		writel(0, bcm63138_timer_base + BCM63138_TIMER_CTL3);
++		iounmap(bcm63138_timer_base);
++		bcm63138_timer_base = NULL;
++		bcm63138_timer_cnt_reg = NULL;
++		return ret;
++	}
++
++	sched_clock_register(counting_down ? bcm63138_timer_read_down_raw :
++					     bcm63138_timer_read_up_raw,
++			     30, rate);
++
++#ifdef CONFIG_ARM
++	bcm63138_delay_timer.read_current_timer = counting_down ?
++		bcm63138_delay_read_down : bcm63138_delay_read_up;
++	bcm63138_delay_timer.freq = rate * 4;
++	register_current_timer_delay(&bcm63138_delay_timer);
++#endif
++
++	pr_info("bcm63138-periph-timer: 30-bit %lu MHz %s-counter registered (Timer 3, rating %d)\n",
++		rate / 1000000, counting_down ? "down" : "up",
++		bcm63138_periph_cs.rating);
++
++	return 0;
++}
++
++TIMER_OF_DECLARE(bcm63138_periph_timer, "brcm,bcm63138-timer",
++		 bcm63138_periph_timer_init);
++TIMER_OF_DECLARE(bcm6328_periph_timer, "brcm,bcm6328-timer",
++		 bcm63138_periph_timer_init);

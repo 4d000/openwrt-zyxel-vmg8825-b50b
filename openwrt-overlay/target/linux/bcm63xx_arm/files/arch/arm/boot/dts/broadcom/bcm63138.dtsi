@@ -123,6 +123,7 @@
 			reg = <0x1e200 0x20>;
 			interrupts = <GIC_PPI 11 IRQ_TYPE_EDGE_RISING>;
 			clocks = <&axi_clk>;
+			status = "disabled";
 		};
 
 		local_timer: local-timer@1e600 {
@@ -131,6 +132,7 @@
 			interrupts = <GIC_PPI 13 (GIC_CPU_MASK_SIMPLE(2) |
 						  IRQ_TYPE_EDGE_RISING)>;
 			clocks = <&axi_clk>;
+			always-on;
 		};
 
 		twd_watchdog: watchdog@1e620 {
@@ -152,6 +154,11 @@
 			reg = <0x4800c0 0x40>;
 			#power-domain-cells = <1>;
 			#reset-cells = <2>;
+		};
+
+		pvtmon: hwmon@480100 {
+			compatible = "brcm,bcm63138-pvtmon";
+			reg = <0x480100 0x40>;
 		};
 
 		ahci: sata@a000 {
@@ -288,6 +295,7 @@
 		timer: timer@80 {
 			compatible = "brcm,bcm6328-timer", "syscon";
 			reg = <0x80 0x3c>;
+			clocks = <&periph_clk>;
 		};
 
 		watchdog@a8 {

@@ -1,0 +1,394 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 4d000
+#
+# Zyxel VMG8825-B50B & VMG8828-B50B Custom LED Indicator Utility
+# Manages front-panel LED presets (default, WireGuard, USB) and PVTMON
+# thermal-alert blinking via /sys/class/leds and /sys/class/hwmon.
+
+set -u
+
+LED_DIR="${VMG8825_LEDS_DIR:-/sys/class/leds}"
+HWMON_DIR="${VMG8825_HWMON_DIR:-/sys/class/hwmon}"
+BOARD_FILE="${VMG8825_BOARD_FILE:-/tmp/sysinfo/board_name}"
+
+usage() {
+	cat <<'EOF'
+Usage: vmg8825-leds <command> [args...]
+
+Commands:
+  status                            List all detected LEDs, triggers, and SoC temp
+  preset default                    Restore default OpenWrt LED triggers
+  preset wireguard [iface] [led]    Bind front LED to netdev link+tx+rx (default: wg0)
+  preset usb [led]                  Bind front LED to USB/disk activity
+  thermal-check [warn_c] [led]      Blink red LED if SoC temp >= warn_c (default: 75 C)
+  help                              Show this help message
+
+Examples:
+  vmg8825-leds status
+  vmg8825-leds preset wireguard wg0
+  vmg8825-leds preset wireguard wg0 green:dsl
+  vmg8825-leds preset usb
+  vmg8825-leds thermal-check 75
+  vmg8825-leds preset default
+
+Cron thermal alert (check every minute, alert at >= 75 C):
+  * * * * * /usr/bin/vmg8825-leds thermal-check 75 >/dev/null 2>&1
+EOF
+}
+
+get_board() {
+	if [ -r "$BOARD_FILE" ]; then
+		cat "$BOARD_FILE" 2>/dev/null || echo "unknown"
+	else
+		echo "unknown"
+	fi
+}
+
+led_exists() {
+	[ -d "${LED_DIR}/$1" ]
+}
+
+pick_led() {
+	for candidate in "$@"; do
+		if led_exists "$candidate"; then
+			printf '%s\n' "$candidate"
+			return 0
+		fi
+	done
+	return 1
+}
+
+current_trigger() {
+	if [ ! -r "${LED_DIR}/$1/trigger" ]; then
+		echo "unknown"
+		return
+	fi
+	awk '{
+		for (i = 1; i <= NF; i++) {
+			if (substr($i, 1, 1) == "[" && substr($i, length($i), 1) == "]") {
+				print substr($i, 2, length($i) - 2)
+				exit
+			}
+		}
+	}' "${LED_DIR}/$1/trigger" 2>/dev/null || echo "unknown"
+}
+
+trigger_supported() {
+	led="$1"
+	trig="$2"
+	[ -r "${LED_DIR}/${led}/trigger" ] || return 1
+	avail=$(tr -d '[]' < "${LED_DIR}/${led}/trigger" 2>/dev/null) || return 1
+	case " ${avail} " in
+		*" ${trig} "*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+set_trigger() {
+	led="$1"
+	trig="$2"
+	if ! led_exists "$led"; then
+		echo "Error: LED '${led}' not found under ${LED_DIR}" >&2
+		return 1
+	fi
+	if ! trigger_supported "$led" "$trig"; then
+		echo "Error: trigger '${trig}' is not supported by '${led}'" >&2
+		return 1
+	fi
+	printf '%s\n' "$trig" > "${LED_DIR}/${led}/trigger"
+}
+
+set_led_off() {
+	led="$1"
+	led_exists "$led" || return 0
+	if trigger_supported "$led" "none"; then
+		printf 'none\n' > "${LED_DIR}/${led}/trigger" 2>/dev/null || true
+	fi
+	if [ -w "${LED_DIR}/${led}/brightness" ]; then
+		printf '0\n' > "${LED_DIR}/${led}/brightness" 2>/dev/null || true
+	fi
+}
+
+find_thermal_input() {
+	# Prefer bcm63138_pvtmon hwmon sensor if present
+	for h in "${HWMON_DIR}"/hwmon*; do
+		[ -r "${h}/temp1_input" ] || continue
+		if [ -r "${h}/name" ]; then
+			hname=$(cat "${h}/name" 2>/dev/null || true)
+			case "$hname" in
+				*pvtmon*|*bcm63138*)
+					printf '%s\n' "${h}/temp1_input"
+					return 0
+					;;
+			esac
+		fi
+	done
+	# Fallback to first available hwmon temp1_input
+	for h in "${HWMON_DIR}"/hwmon*; do
+		if [ -r "${h}/temp1_input" ]; then
+			printf '%s\n' "${h}/temp1_input"
+			return 0
+		fi
+	done
+	return 1
+}
+
+cmd_status() {
+	board=$(get_board)
+	echo "Board: ${board}"
+	temp_file=$(find_thermal_input 2>/dev/null || true)
+	if [ -n "$temp_file" ]; then
+		temp_mc=$(cat "$temp_file" 2>/dev/null || true)
+		case "$temp_mc" in
+			''|*[!0-9-]*) ;;
+			*)
+				temp_c=$((temp_mc / 1000))
+				temp_dec=$(((temp_mc % 1000) / 100))
+				[ "$temp_dec" -lt 0 ] && temp_dec=$((-temp_dec))
+				echo "SoC Temp: ${temp_c}.${temp_dec} C (${temp_file})"
+				;;
+		esac
+	fi
+
+	echo ""
+	printf '%-28s %-14s %-10s %s\n' "LED" "TRIGGER" "BRIGHTNESS" "DETAILS"
+	printf '%-28s %-14s %-10s %s\n' "---" "-------" "----------" "-------"
+
+	found=0
+	for path in "${LED_DIR}"/*; do
+		[ -d "$path" ] || continue
+		found=1
+		led="${path##*/}"
+		trig=$(current_trigger "$led")
+		bri=$(cat "${path}/brightness" 2>/dev/null || echo "?")
+		max_bri=$(cat "${path}/max_brightness" 2>/dev/null || echo "?")
+		details=""
+		case "$trig" in
+			netdev)
+				dev=$(cat "${path}/device_name" 2>/dev/null || echo "-")
+				lnk=$(cat "${path}/link" 2>/dev/null || echo "0")
+				tx=$(cat "${path}/tx" 2>/dev/null || echo "0")
+				rx=$(cat "${path}/rx" 2>/dev/null || echo "0")
+				details="dev=${dev} link=${lnk} tx=${tx} rx=${rx}"
+				;;
+			timer)
+				don=$(cat "${path}/delay_on" 2>/dev/null || echo "?")
+				doff=$(cat "${path}/delay_off" 2>/dev/null || echo "?")
+				details="on=${don}ms off=${doff}ms"
+				;;
+			usbport)
+				details="usbport"
+				;;
+		esac
+		printf '%-28s %-14s %-10s %s\n' "$led" "$trig" "${bri}/${max_bri}" "$details"
+	done
+
+	if [ "$found" -eq 0 ]; then
+		echo "(no LEDs detected under ${LED_DIR})"
+	fi
+}
+
+cmd_preset_default() {
+	for led in green:dsl amber:dsl green:phone amber:phone green:sfp red:wan-online red:fault; do
+		set_led_off "$led"
+	done
+
+	if [ -x /etc/init.d/led ]; then
+		/etc/init.d/led restart
+		echo "Restored default OpenWrt LED triggers via /etc/init.d/led."
+		return 0
+	fi
+
+	# Fallback when running outside full OpenWrt init
+	if led_exists "green:power"; then
+		if trigger_supported "green:power" "default-on"; then
+			set_trigger "green:power" "default-on"
+		else
+			printf '1\n' > "${LED_DIR}/green:power/brightness" 2>/dev/null || true
+		fi
+	fi
+	echo "Reset custom LEDs to default state."
+}
+
+cmd_preset_wireguard() {
+	iface="${1:-wg0}"
+	led="${2:-}"
+	board=$(get_board)
+
+	if [ -z "$led" ]; then
+		case "$board" in
+			zyxel,vmg8828-b50b)
+				# On VMG8828, green:dsl is aliased to the Link lamp; prefer green:phone
+				led=$(pick_led "green:phone" "green:sfp" "green:dsl" "green:wan-online") || {
+					echo "Error: no suitable front-panel LED found under ${LED_DIR}" >&2
+					return 1
+				}
+				;;
+			*)
+				# On VMG8825, green:dsl is unused (xDSL unsupported) and sits on the front panel
+				led=$(pick_led "green:dsl" "green:phone" "green:sfp" "green:wan-online") || {
+					echo "Error: no suitable front-panel LED found under ${LED_DIR}" >&2
+					return 1
+				}
+				;;
+		esac
+	fi
+
+	set_trigger "$led" "netdev" || return 1
+	printf '%s\n' "$iface" > "${LED_DIR}/${led}/device_name"
+	printf '1\n' > "${LED_DIR}/${led}/link"
+	printf '1\n' > "${LED_DIR}/${led}/tx"
+	printf '1\n' > "${LED_DIR}/${led}/rx"
+
+	if [ ! -d "/sys/class/net/${iface}" ]; then
+		echo "Note: interface '${iface}' is not up yet; LED will activate once '${iface}' appears." >&2
+	fi
+	echo "Bound '${led}' -> netdev (${iface}: link+tx+rx)."
+}
+
+cmd_preset_usb() {
+	led="${1:-}"
+	board=$(get_board)
+
+	if [ -z "$led" ]; then
+		case "$board" in
+			zyxel,vmg8828-b50b)
+				led=$(pick_led "amber:phone" "green:sfp" "green:phone") || {
+					echo "Error: no suitable front-panel LED found under ${LED_DIR}" >&2
+					return 1
+				}
+				;;
+			*)
+				led=$(pick_led "green:phone" "green:sfp" "amber:phone") || {
+					echo "Error: no suitable front-panel LED found under ${LED_DIR}" >&2
+					return 1
+				}
+				;;
+		esac
+	fi
+
+	if trigger_supported "$led" "usbport"; then
+		set_trigger "$led" "usbport" || return 1
+		port_count=0
+		if [ -d "${LED_DIR}/${led}/ports" ]; then
+			for p in "${LED_DIR}/${led}/ports"/*; do
+				[ -w "$p" ] || continue
+				printf '1\n' > "$p" 2>/dev/null && port_count=$((port_count + 1))
+			done
+		fi
+		echo "Bound '${led}' -> usbport (${port_count} USB port(s) monitored)."
+		return 0
+	fi
+
+	if trigger_supported "$led" "disk-activity"; then
+		set_trigger "$led" "disk-activity" || return 1
+		echo "Bound '${led}' -> disk-activity."
+		return 0
+	fi
+
+	if trigger_supported "$led" "usb-host"; then
+		set_trigger "$led" "usb-host" || return 1
+		echo "Bound '${led}' -> usb-host."
+		return 0
+	fi
+
+	echo "Error: neither 'usbport', 'disk-activity', nor 'usb-host' trigger is available." >&2
+	echo "Install kmod-ledtrig-usbport (apk add kmod-ledtrig-usbport) and retry." >&2
+	return 1
+}
+
+cmd_thermal_check() {
+	warn_c="${1:-75}"
+	led="${2:-}"
+
+	case "$warn_c" in
+		''|*[!0-9]*)
+			echo "Error: warn_c must be a positive integer in degrees C (got '${warn_c}')" >&2
+			return 1
+			;;
+	esac
+
+	temp_file=$(find_thermal_input) || {
+		echo "Error: no hwmon thermal sensor found under ${HWMON_DIR}" >&2
+		return 1
+	}
+
+	temp_mc=$(cat "$temp_file" 2>/dev/null || true)
+	case "$temp_mc" in
+		''|*[!0-9-]*)
+			echo "Error: invalid temperature reading '${temp_mc}' from ${temp_file}" >&2
+			return 1
+			;;
+	esac
+
+	if [ -z "$led" ]; then
+		led=$(pick_led "red:wan-online" "red:fault" "amber:dsl" "amber:phone") || {
+			echo "Error: no suitable alert LED found under ${LED_DIR}" >&2
+			return 1
+		}
+	elif ! led_exists "$led"; then
+		echo "Error: LED '${led}' not found under ${LED_DIR}" >&2
+		return 1
+	fi
+
+	warn_mc=$((warn_c * 1000))
+	temp_c=$((temp_mc / 1000))
+	temp_dec=$(((temp_mc % 1000) / 100))
+	[ "$temp_dec" -lt 0 ] && temp_dec=$((-temp_dec))
+
+	if [ "$temp_mc" -ge "$warn_mc" ]; then
+		if trigger_supported "$led" "timer"; then
+			set_trigger "$led" "timer" || return 1
+			[ -w "${LED_DIR}/${led}/delay_on" ] && printf '200\n' > "${LED_DIR}/${led}/delay_on"
+			[ -w "${LED_DIR}/${led}/delay_off" ] && printf '200\n' > "${LED_DIR}/${led}/delay_off"
+		else
+			set_trigger "$led" "none" 2>/dev/null || true
+			printf '1\n' > "${LED_DIR}/${led}/brightness" 2>/dev/null || true
+		fi
+		echo "ALERT: SoC temp ${temp_c}.${temp_dec} C >= ${warn_c} C — blinking '${led}'."
+	else
+		set_led_off "$led"
+		echo "OK: SoC temp ${temp_c}.${temp_dec} C < ${warn_c} C — '${led}' off."
+	fi
+}
+
+cmd="${1:-help}"
+[ "$#" -gt 0 ] && shift
+
+case "$cmd" in
+	status)
+		cmd_status
+		;;
+	preset)
+		sub="${1:-}"
+		[ "$#" -gt 0 ] && shift
+		case "$sub" in
+			default)
+				cmd_preset_default
+				;;
+			wireguard)
+				cmd_preset_wireguard "$@"
+				;;
+			usb)
+				cmd_preset_usb "$@"
+				;;
+			*)
+				echo "Error: unknown preset '${sub}' (expected: default, wireguard, usb)" >&2
+				usage >&2
+				exit 1
+				;;
+		esac
+		;;
+	thermal-check)
+		cmd_thermal_check "$@"
+		;;
+	help|-h|--help)
+		usage
+		;;
+	*)
+		echo "Error: unknown command '${cmd}'" >&2
+		usage >&2
+		exit 1
+		;;
+esac
