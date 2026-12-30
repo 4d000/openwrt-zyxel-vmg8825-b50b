@@ -212,12 +212,39 @@ Then reload cron:
 
 ## LuCI Live Graphs (Temperature, Core Voltage & CPU Frequency)
 
-Because `bcm63138_pvtmon` registers as a standard Linux `hwmon` device (`/sys/class/hwmon/hwmon0/`) and `bcm63138-cpufreq` registers standard `cpufreq` sysfs nodes, OpenWrt's official **LuCI Statistics** plugin graphs all three natively:
+Because `bcm63138_pvtmon` registers as a standard Linux `hwmon` device (`/sys/class/hwmon/hwmon0/`) and `bcm63138-cpufreq` registers standard `cpufreq` sysfs nodes, OpenWrt's official **LuCI Statistics** plugin graphs all three natively (storing RRD data in `/tmp/rrd` in RAM for zero SLC NAND wear):
 
 ```sh
 apk update
 apk add luci-app-statistics collectd-mod-sensors collectd-mod-cpufreq lm-sensors
-/etc/init.d/collectd enable && /etc/init.d/collectd restart
+uci set luci_statistics.collectd_sensors.enable=1
+uci set luci_statistics.collectd_cpufreq.enable=1
+uci commit luci_statistics
+/etc/init.d/luci_statistics enable && /etc/init.d/luci_statistics restart
+/etc/init.d/uhttpd restart
 ```
 
-Then open **LuCI → Statistics → Setup → General plugins** (enable **CPU Frequency** and **Sensors**) and view live historical charts under **LuCI → Statistics → Graphs** (`SoC Die` °C, `1VD Core` mV, and `700 / 933 / 1400 MHz` frequency scaling). For a quick CLI readout, run `sensors`.
+Open **LuCI → Statistics → Graphs** to view live historical charts for **Sensors** (`SoC Die` °C + `1VD Core` V) and **CPU Frequency** (`700 / 933 / 1400 MHz`).
+
+For a quick CLI readout via `lm-sensors`:
+```text
+$ sensors
+bcm63138_pvtmon-isa-80480100
+Adapter: ISA adapter
+1VD Core:      1.02 V
+SoC Die:      +48.4°C  (high = +118.5°C, crit = +133.2°C)
+```
+
+---
+
+## Real-World Benefits & Trade-Offs of Variable Clock (`cpufreq`)
+
+Because Broadcom's **4-core Runner HW NAT** handles standard Gigabit LAN/WAN routing off-CPU, the ARM Cortex-A9 cores spend **90–95%+ of daily uptime nearly idle**.
+
+- **Cooler 24/7 idle operation & hardware longevity:** Under `ondemand` (default), the CPU and L2 cache drop to **50% clock** (`500 MHz` stock, `625 MHz` OC1250, `700 MHz` OC1400) at idle, cutting dynamic switching power ($P_{\text{dyn}} \propto f \cdot V^2$) roughly in half inside the passively cooled enclosure.
+- **Instant full-speed burst:** Under WireGuard, OpenVPN, SQM/CAKE, AdGuard Home, USB/Samba, or LuCI load, `ondemand` scales immediately to **100% clock** (`1000` / `1250` / `1400 MHz`) and drops back when idle.
+- **Zero clock drift & zero HW NAT impact:** `bcm63138_periph_timer` runs off the independent 50 MHz `periph_clk` (verified `0.00%` drift across `700 / 933 / 1400 MHz`), and Runner HW NAT operates on its own clock domain.
+- **Trade-off (when to pin `performance`):** Each `PLLARMC.MDIV` step executes inside `stop_machine()` (~50 µs brief pause across both cores). For normal routing, VPN, and NAS use this is imperceptible; if you run ultra-latency-sensitive **software-only** SQM/CAKE at high line rates and want zero transition jitter, switch live to `performance` without rebooting:
+  ```sh
+  echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+  ```
