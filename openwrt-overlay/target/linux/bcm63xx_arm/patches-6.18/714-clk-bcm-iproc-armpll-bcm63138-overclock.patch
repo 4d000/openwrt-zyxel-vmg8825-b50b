@@ -1,0 +1,333 @@
+From: 4d000 <4d000@users.noreply.github.com>
+Subject: [PATCH] clk: bcm: iproc-armpll: optional BCM63138 boot overclock, safe-boot bypass, and 64-bit rate fix
+
+1. Fix 32-bit unsigned long overflow in iproc_arm_pll_recalc_rate() when
+   ndiv * parent_rate exceeds 4.29 GHz (use div_u64()).
+2. Allow opt-in boot-time ARM PLL overclock (1000..1450 MHz) and closed-loop
+   1VD AVS voltage scaling (880..1030 mV, strictly within Broadcom's 1035 mV
+   AVS ceiling) via DT (`brcm,arm-target-mhz`, `brcm,arm-target-mv`) or
+   kernel cmdline (`bcm63138_arm_mhz=`, `bcm63138_arm_mv=`).
+3. Support active-low Reset-button safe-boot bypass (`brcm,safe-boot-gpio-dat`)
+   so holding Reset at power-on skips overclocking and boots stock 1000 MHz
+   without requiring a serial cable.
+4. Default behavior when unconfigured is a 100% no-op (stock 1000 MHz).
+
+--- a/drivers/clk/bcm/clk-iproc-armpll.c
++++ b/drivers/clk/bcm/clk-iproc-armpll.c
+@@ -9,13 +9,23 @@
+ #include <linux/of.h>
+ #include <linux/clkdev.h>
+ #include <linux/of_address.h>
++#include <linux/math64.h>
+ 
+ #include "clk-iproc.h"
++
++#define IPROC_CLK_WR_ACCESS_OFFSET                   0x000
++#define IPROC_CLK_WR_ACCESS_UNLOCK                   0x00a5a501
+ 
+ #define IPROC_CLK_MAX_FREQ_POLICY                    0x3
+ #define IPROC_CLK_POLICY_FREQ_OFFSET                 0x008
+ #define IPROC_CLK_POLICY_FREQ_POLICY_FREQ_SHIFT      8
+ #define IPROC_CLK_POLICY_FREQ_POLICY_FREQ_MASK       0x7
++#define IPROC_CLK_POLICY_FREQ_ALL_CRYSTAL            0x00000000
++#define IPROC_CLK_POLICY_FREQ_ALL_SLOW               0x06060606
++
++#define IPROC_CLK_POLICY_CTL_OFFSET                  0x00c
++#define IPROC_CLK_POLICY_CTL_GO_AC                   BIT(1)
++#define IPROC_CLK_POLICY_CTL_GO                      BIT(0)
+ 
+ #define IPROC_CLK_PLLARMA_OFFSET                     0xc00
+ #define IPROC_CLK_PLLARMA_LOCK_SHIFT                 28
+@@ -23,6 +33,8 @@
+ #define IPROC_CLK_PLLARMA_PDIV_MASK                  0xf
+ #define IPROC_CLK_PLLARMA_NDIV_INT_SHIFT             8
+ #define IPROC_CLK_PLLARMA_NDIV_INT_MASK              0x3ff
++#define IPROC_CLK_PLLARMA_SOFT_POST_RESETB_N         BIT(1)
++#define IPROC_CLK_PLLARMA_SOFT_RESETB_N              BIT(0)
+ 
+ #define IPROC_CLK_PLLARMB_OFFSET                     0xc04
+ #define IPROC_CLK_PLLARMB_NDIV_FRAC_MASK             0xfffff
+@@ -62,6 +74,264 @@
+ };
+ 
+ #define to_iproc_arm_pll(hw) container_of(hw, struct iproc_arm_pll, hw)
++
++#define BCM63138_PROCMON_PHYS                        0x80480000UL
++#define BCM63138_PROCMON_SIZE                        0x200UL
++#define BCM63138_PVT_CTRL                            0x100
++#define BCM63138_PVT_CFG_LO                          0x108
++#define BCM63138_PVT_DATA                            0x110
++#define BCM63138_PVT_VREF_DATA                       0x114
++#define BCM63138_PVT_ASCAN_CFG                       0x120
++
++static unsigned int bcm63138_arm_target_mhz;
++static unsigned int bcm63138_arm_target_mv;
++
++static int __init bcm63138_arm_mhz_setup(char *str)
++{
++	if (kstrtouint(str, 0, &bcm63138_arm_target_mhz))
++		bcm63138_arm_target_mhz = 0;
++	return 1;
++}
++__setup("bcm63138_arm_mhz=", bcm63138_arm_mhz_setup);
++
++static int __init bcm63138_arm_mv_setup(char *str)
++{
++	if (kstrtouint(str, 0, &bcm63138_arm_target_mv))
++		bcm63138_arm_target_mv = 0;
++	return 1;
++}
++__setup("bcm63138_arm_mv=", bcm63138_arm_mv_setup);
++
++static void __init bcm63138_busy_wait(unsigned int iters)
++{
++	while (iters--)
++		cpu_relax();
++}
++
++static bool __init bcm63138_safe_boot_button_held(struct device_node *node)
++{
++	u32 gpio_cfg[2];
++	void __iomem *reg;
++	bool held = false;
++
++	/* Optional DT property: brcm,safe-boot-gpio-dat = <phys_addr bit>; (active-low) */
++	if (of_property_read_u32_array(node, "brcm,safe-boot-gpio-dat", gpio_cfg, 2))
++		return false;
++	if (gpio_cfg[1] >= 32)
++		return false;
++
++	reg = ioremap(gpio_cfg[0], 4);
++	if (!reg)
++		return false;
++
++	held = !(readl(reg) & BIT(gpio_cfg[1]));
++	iounmap(reg);
++	return held;
++}
++
++static int __init bcm63138_pvt_read_adc(void __iomem *pm, u32 sel)
++{
++	u32 orig_ctrl = readl(pm + BCM63138_PVT_CTRL);
++	u32 orig_ascan = readl(pm + BCM63138_PVT_ASCAN_CFG);
++	u32 ctrl_base = (orig_ctrl & ~0x7fU) | (sel << 4) | BIT(3) | BIT(1);
++	u32 data = 0, accum = 0;
++	int i, tries;
++
++	writel(orig_ascan & ~1U, pm + BCM63138_PVT_ASCAN_CFG);
++	writel(ctrl_base, pm + BCM63138_PVT_CTRL);
++	bcm63138_busy_wait(5000);
++	writel(ctrl_base | 1U, pm + BCM63138_PVT_CTRL);
++	(void)readl(pm + BCM63138_PVT_DATA);
++
++	for (i = 0; i < 6; i++) {
++		for (tries = 0; tries < 50000; tries++) {
++			data = readl(pm + BCM63138_PVT_DATA);
++			if (!(data & BIT(15)))
++				break;
++			cpu_relax();
++		}
++	}
++	for (i = 0; i < 8; i++) {
++		for (tries = 0; tries < 50000; tries++) {
++			data = readl(pm + BCM63138_PVT_DATA);
++			if (!(data & BIT(15)))
++				break;
++			cpu_relax();
++		}
++		accum += (data & 0x3ffU);
++	}
++
++	writel(orig_ctrl, pm + BCM63138_PVT_CTRL);
++	writel(orig_ascan, pm + BCM63138_PVT_ASCAN_CFG);
++	return (int)(accum / 8);
++}
++
++static int __init bcm63138_set_core_mv(unsigned int target_mv)
++{
++	void __iomem *pm;
++	u32 cfg;
++	int iter, adc_vin, cur_mv = 0, dac = 0;
++
++	if (target_mv < 880 || target_mv > 1030) {
++		pr_warn("bcm63138-armpll: ignoring out-of-range target_mv=%u (allowed 880..1030)\n",
++			target_mv);
++		return -EINVAL;
++	}
++
++	pm = ioremap(BCM63138_PROCMON_PHYS, BCM63138_PROCMON_SIZE);
++	if (!pm)
++		return -ENOMEM;
++
++	cfg = (readl(pm + BCM63138_PVT_CFG_LO) & ~(0x7U << 10)) | (3U << 10);
++	writel(cfg, pm + BCM63138_PVT_CFG_LO);
++
++	for (iter = 0; iter < 60; iter++) {
++		int diff, step;
++
++		adc_vin = bcm63138_pvt_read_adc(pm, 3);
++		cur_mv = (adc_vin * 880 * 10) / (7 * 1024);
++		dac = (int)readl(pm + BCM63138_PVT_VREF_DATA);
++		diff = (int)target_mv - cur_mv;
++		if (diff >= -3 && diff <= 3)
++			break;
++		step = (diff > 0) ? ((diff > 10) ? 8 : 2) : ((diff < -10) ? -8 : -2);
++		dac += step;
++		if (dac < 300)
++			dac = 300;
++		if (dac > 620)
++			dac = 620;
++		writel((u32)dac, pm + BCM63138_PVT_VREF_DATA);
++		bcm63138_busy_wait(150000);
++	}
++
++	adc_vin = bcm63138_pvt_read_adc(pm, 3);
++	cur_mv = (adc_vin * 880 * 10) / (7 * 1024);
++	dac = (int)readl(pm + BCM63138_PVT_VREF_DATA);
++	iounmap(pm);
++
++	pr_info("bcm63138-armpll: set 1VD AVS core rail to %d mV (target=%u mV, dac=%d)\n",
++		cur_mv, target_mv, dac);
++	return 0;
++}
++
++static int __init iproc_armpll_set_policy(void __iomem *base, u32 policy_val)
++{
++	int tries;
++	u32 ctl;
++
++	writel(policy_val, base + IPROC_CLK_POLICY_FREQ_OFFSET);
++	ctl = readl(base + IPROC_CLK_POLICY_CTL_OFFSET);
++	writel(ctl | IPROC_CLK_POLICY_CTL_GO_AC | IPROC_CLK_POLICY_CTL_GO,
++	       base + IPROC_CLK_POLICY_CTL_OFFSET);
++
++	for (tries = 0; tries < 1000000; tries++) {
++		if (!(readl(base + IPROC_CLK_POLICY_CTL_OFFSET) &
++		      IPROC_CLK_POLICY_CTL_GO))
++			return 0;
++		cpu_relax();
++	}
++
++	return -ETIMEDOUT;
++}
++
++static void __init bcm63138_armpll_apply_oc(struct device_node *node,
++					    void __iomem *base)
++{
++	u32 target_mhz = bcm63138_arm_target_mhz;
++	u32 target_mv = bcm63138_arm_target_mv;
++	u32 pllarma, pllarmc, plloff, pdiv, mdiv, orig_ndiv, new_ndiv, val;
++	int tries;
++
++	if (!of_device_is_compatible(node, "brcm,bcm63138-armpll"))
++		return;
++
++	if (!target_mhz)
++		of_property_read_u32(node, "brcm,arm-target-mhz", &target_mhz);
++	if (!target_mv)
++		of_property_read_u32(node, "brcm,arm-target-mv", &target_mv);
++
++	if (!target_mhz || target_mhz == 1000)
++		return;
++
++	if (bcm63138_safe_boot_button_held(node)) {
++		pr_warn("bcm63138-armpll: safe-boot button held, bypassing overclock (staying at 1000 MHz)\n");
++		return;
++	}
++
++	if (target_mhz < 1000 || target_mhz > 1450) {
++		pr_warn("bcm63138-armpll: ignoring out-of-range target %u MHz (allowed 1000..1450)\n",
++			target_mhz);
++		return;
++	}
++
++	/* Above 1300 MHz requires voltage >= 1015 mV (within Broadcom 1035 mV AVS spec) */
++	if (target_mhz > 1300 && target_mv < 1015)
++		target_mv = 1020;
++
++	if (target_mv) {
++		if (bcm63138_set_core_mv(target_mv))
++			return;
++	}
++
++	pllarma = readl(base + IPROC_CLK_PLLARMA_OFFSET);
++	pllarmc = readl(base + IPROC_CLK_PLLARMC_OFFSET);
++	pdiv = (pllarma >> IPROC_CLK_PLLARMA_PDIV_SHIFT) & IPROC_CLK_PLLARMA_PDIV_MASK;
++	mdiv = pllarmc & IPROC_CLK_PLLARMC_MDIV_MASK;
++	orig_ndiv = (pllarma >> IPROC_CLK_PLLARMA_NDIV_INT_SHIFT) & IPROC_CLK_PLLARMA_NDIV_INT_MASK;
++	if (!pdiv || !mdiv)
++		return;
++
++	/* Parent periph_clk = 50 MHz: CPU_MHz = 50 * ndiv / (pdiv * mdiv) */
++	new_ndiv = (target_mhz * pdiv * mdiv + 25) / 50;
++	if (new_ndiv == orig_ndiv)
++		return;
++
++	writel(IPROC_CLK_WR_ACCESS_UNLOCK, base + IPROC_CLK_WR_ACCESS_OFFSET);
++
++	plloff = readl(base + IPROC_CLK_PLLARM_OFFSET_OFFSET);
++	if (plloff & BIT(IPROC_CLK_PLLARM_SW_CTL_SHIFT))
++		writel(plloff & ~BIT(IPROC_CLK_PLLARM_SW_CTL_SHIFT),
++		       base + IPROC_CLK_PLLARM_OFFSET_OFFSET);
++
++	if (iproc_armpll_set_policy(base, IPROC_CLK_POLICY_FREQ_ALL_CRYSTAL)) {
++		pr_err("bcm63138-armpll: failed to switch to crystal clock\n");
++		return;
++	}
++
++	val = (pllarma & ~((IPROC_CLK_PLLARMA_NDIV_INT_MASK << IPROC_CLK_PLLARMA_NDIV_INT_SHIFT) |
++			   IPROC_CLK_PLLARMA_SOFT_POST_RESETB_N)) |
++	      ((new_ndiv & IPROC_CLK_PLLARMA_NDIV_INT_MASK) << IPROC_CLK_PLLARMA_NDIV_INT_SHIFT) |
++	      IPROC_CLK_PLLARMA_SOFT_RESETB_N;
++	writel(val, base + IPROC_CLK_PLLARMA_OFFSET);
++
++	for (tries = 0; tries < 2000000; tries++) {
++		if (readl(base + IPROC_CLK_PLLARMA_OFFSET) & BIT(IPROC_CLK_PLLARMA_LOCK_SHIFT))
++			break;
++		cpu_relax();
++	}
++
++	if (!(readl(base + IPROC_CLK_PLLARMA_OFFSET) & BIT(IPROC_CLK_PLLARMA_LOCK_SHIFT))) {
++		pr_err("bcm63138-armpll: PLL failed to lock at NDIV=%u, restoring NDIV=%u\n",
++		       new_ndiv, orig_ndiv);
++		val = (pllarma & ~IPROC_CLK_PLLARMA_SOFT_POST_RESETB_N) |
++		      IPROC_CLK_PLLARMA_SOFT_RESETB_N;
++		writel(val, base + IPROC_CLK_PLLARMA_OFFSET);
++		for (tries = 0; tries < 2000000; tries++) {
++			if (readl(base + IPROC_CLK_PLLARMA_OFFSET) & BIT(IPROC_CLK_PLLARMA_LOCK_SHIFT))
++				break;
++			cpu_relax();
++		}
++		writel(val | IPROC_CLK_PLLARMA_SOFT_POST_RESETB_N, base + IPROC_CLK_PLLARMA_OFFSET);
++		iproc_armpll_set_policy(base, IPROC_CLK_POLICY_FREQ_ALL_SLOW);
++		return;
++	}
++
++	writel(val | IPROC_CLK_PLLARMA_SOFT_POST_RESETB_N, base + IPROC_CLK_PLLARMA_OFFSET);
++	iproc_armpll_set_policy(base, IPROC_CLK_POLICY_FREQ_ALL_SLOW);
++
++	pr_info("bcm63138-armpll: set ARM CPU clock to %u MHz (NDIV=%u->%u, PDIV=%u, MDIV=%u)\n",
++		(50 * new_ndiv) / (pdiv * mdiv), orig_ndiv, new_ndiv, pdiv, mdiv);
++}
+ 
+ static unsigned int __get_fid(struct iproc_arm_pll *pll)
+ {
+@@ -216,8 +486,7 @@
+ 		pll->rate = 0;
+ 		return 0;
+ 	}
+-	pll->rate = (ndiv * parent_rate) >> 20;
+-	pll->rate = (pll->rate / pdiv) / mdiv;
++	pll->rate = div_u64((ndiv * parent_rate) >> 20, (u32)pdiv * (u32)mdiv);
+ 
+ 	pr_debug("%s: ARM PLL rate: %lu. parent rate: %lu\n", __func__,
+ 		 pll->rate, parent_rate);
+@@ -245,6 +514,8 @@
+ 	pll->base = of_iomap(node, 0);
+ 	if (WARN_ON(!pll->base))
+ 		goto err_free_pll;
++
++	bcm63138_armpll_apply_oc(node, pll->base);
+ 
+ 	init.name = node->name;
+ 	init.ops = &iproc_arm_pll_ops;

@@ -163,6 +163,37 @@ jobs:
           cp scripts/vmg8825_ssh_backup_and_install.sh release-artifacts/
           cp scripts/vmg8825_mrd_info.py release-artifacts/
           cp scripts/vmg8828_calibration.py release-artifacts/
+
+          # Build optional pre-compiled overclock images (oc1250 stock-V, oc1400 @ 1020mV)
+          # Only the appended DTB changes; the kernel binary and kmod-* vermagic remain 100% identical.
+          DTS_BASE="openwrt-src/target/linux/bcm63xx_arm/files/arch/arm/boot/dts/broadcom"
+          cp "$DTS_BASE/bcm63138-zyxel-vmg8825-b50b.dts" /tmp/dts-8825.orig
+          cp "$DTS_BASE/bcm63138-zyxel-vmg8828-b50b.dts" /tmp/dts-8828.orig
+          for oc in 1250 1400; do
+            cp /tmp/dts-8825.orig "$DTS_BASE/bcm63138-zyxel-vmg8825-b50b.dts"
+            cp /tmp/dts-8828.orig "$DTS_BASE/bcm63138-zyxel-vmg8828-b50b.dts"
+            for dts in "$DTS_BASE/bcm63138-zyxel-vmg8825-b50b.dts" "$DTS_BASE/bcm63138-zyxel-vmg8828-b50b.dts"; do
+              {
+                echo ""
+                echo "&armpll {"
+                echo "	brcm,arm-target-mhz = <${oc}>;"
+                if [ "$oc" = "1400" ]; then
+                  echo "	brcm,arm-target-mv = <1020>;"
+                fi
+                echo "	brcm,safe-boot-gpio-dat = <0xfffe8118 0>;"
+                echo "};"
+              } >> "$dts"
+            done
+            make -C openwrt-src target/linux/install -j"$(nproc)"
+            cp "$OUT"/openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin \
+              "release-artifacts/openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-oc${oc}-squashfs.bin"
+            cp "$OUT"/openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-squashfs.bin \
+              "release-artifacts/openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-oc${oc}-squashfs.bin"
+          done
+          cp /tmp/dts-8825.orig "$DTS_BASE/bcm63138-zyxel-vmg8825-b50b.dts"
+          cp /tmp/dts-8828.orig "$DTS_BASE/bcm63138-zyxel-vmg8828-b50b.dts"
+          rm -f /tmp/dts-8825.orig /tmp/dts-8828.orig
+
           (cd release-artifacts && sha256sum openwrt-* vmg8825_* vmg8828_* > sha256sums)
 
           # Stage kmod-* apk feed for GitHub Pages

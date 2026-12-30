@@ -18,6 +18,10 @@ echo "--- System ---"
 [ -f /etc/openwrt_release ] && grep -E '^DISTRIB_(RELEASE|REVISION|TARGET|DESCRIPTION)=' /etc/openwrt_release
 echo "Kernel : $(uname -a)"
 echo "Uptime : $(uptime)"
+if [ -r /sys/kernel/debug/clk/clk_summary ]; then
+	arm_hz=$(awk '$1 == "armpll" {print $5; exit}' /sys/kernel/debug/clk/clk_summary 2>/dev/null || true)
+	[ -n "${arm_hz:-}" ] && echo "CPU Clk: $((arm_hz / 1000000)) MHz (armpll=${arm_hz} Hz)"
+fi
 free -m | awk 'NR<=2{print}'
 
 echo ""

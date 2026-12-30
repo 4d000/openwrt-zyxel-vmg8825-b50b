@@ -13,13 +13,25 @@ set -eu
 
 BOARD=$(cat /tmp/sysinfo/board_name 2>/dev/null || true)
 case "$BOARD" in
-	zyxel,vmg8825-b50b) IMG_NAME="openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin" ;;
-	zyxel,vmg8828-b50b) IMG_NAME="openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-squashfs.bin" ;;
+	zyxel,vmg8825-b50b) BOARD_PREFIX="openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b" ;;
+	zyxel,vmg8828-b50b) BOARD_PREFIX="openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b" ;;
 	*)
 		echo "vmg8825-upgrade: unsupported board '${BOARD:-unknown}'." >&2
 		exit 1
 		;;
 esac
+
+# Auto-detect currently installed overclock profile from Device Tree (big-endian u32)
+detect_oc_profile() {
+	dt_prop="/proc/device-tree/axi@80000000/armpll@20000/brcm,arm-target-mhz"
+	if [ -r "$dt_prop" ]; then
+		mhz=$(hexdump -v -e '4/1 "%u "' "$dt_prop" 2>/dev/null | awk '{print $1*16777216 + $2*65536 + $3*256 + $4}')
+		case "$mhz" in
+			1250|1400) echo "$mhz"; return 0 ;;
+		esac
+	fi
+	echo "stock"
+}
 
 REPO="${VMG8825_REPO:-4d000/openwrt-zyxel-vmg8825-b50b}"
 API_URL="https://api.github.com/repos/${REPO}/releases/latest"
@@ -27,29 +39,46 @@ PKG_LIST="/etc/vmg8825-user-packages.list"
 TMP_DIR="/tmp/vmg8825-upgrade"
 CHECK_ONLY=0
 NO_SAVE=0
+CUR_OC=$(detect_oc_profile)
+OC_PROFILE="$CUR_OC"
 
-for arg in "$@"; do
-	case "$arg" in
-		--check) CHECK_ONLY=1 ;;
-		-n|--no-save) NO_SAVE=1 ;;
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--check) CHECK_ONLY=1; shift ;;
+		-n|--no-save) NO_SAVE=1; shift ;;
+		--oc)
+			[ $# -ge 2 ] || { echo "Missing argument for --oc (stock, 1250, 1400)" >&2; exit 1; }
+			case "$2" in
+				stock|1250|1400) OC_PROFILE="$2" ;;
+				*) echo "Unknown --oc profile '$2' (valid pre-built profiles: stock, 1250, 1400)" >&2; exit 1 ;;
+			esac
+			shift 2
+			;;
 		-h|--help)
 			cat <<'EOF'
 Usage:
-  vmg8825-upgrade            Download, verify SHA-256, and flash latest release (keeps config)
-  vmg8825-upgrade --check    Check latest available GitHub Release without downloading
-  vmg8825-upgrade --no-save  Upgrade without preserving /etc/config (clean reset)
+  vmg8825-upgrade                Download, verify SHA-256, and flash latest release (keeps config & OC profile)
+  vmg8825-upgrade --check        Check latest available GitHub Release and current OC profile
+  vmg8825-upgrade --oc PROFILE   Switch to pre-built profile: stock (1000 MHz), 1250, or 1400
+  vmg8825-upgrade --no-save      Upgrade without preserving /etc/config (clean reset)
 
 Environment overrides:
-  VMG8825_REPO=owner/repo    Override GitHub repository (default: 4d000/openwrt-zyxel-vmg8825-b50b)
+  VMG8825_REPO=owner/repo        Override GitHub repository (default: 4d000/openwrt-zyxel-vmg8825-b50b)
 EOF
 			exit 0
 			;;
 		*)
-			echo "Unknown option: $arg" >&2
+			echo "Unknown option: $1" >&2
 			exit 1
 			;;
 	esac
 done
+
+if [ "$OC_PROFILE" = "stock" ]; then
+	IMG_NAME="${BOARD_PREFIX}-squashfs.bin"
+else
+	IMG_NAME="${BOARD_PREFIX}-oc${OC_PROFILE}-squashfs.bin"
+fi
 
 cleanup() {
 	rm -rf "$TMP_DIR"
@@ -76,6 +105,7 @@ if [ -z "$TAG" ]; then
 fi
 
 echo "  Latest release tag : $TAG"
+echo "  Clock profile      : current=${CUR_OC}, target=${OC_PROFILE} (${IMG_NAME})"
 if [ -f /etc/openwrt_release ]; then
 	. /etc/openwrt_release
 	echo "  Installed release  : ${DISTRIB_DESCRIPTION:-unknown} (${DISTRIB_REVISION:-unknown})"

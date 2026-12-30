@@ -16,6 +16,7 @@ JOBS="${JOBS:-$(nproc)}"
 ALL_KMODS=0
 CFERAM_PATH=""
 DEVICE="${DEVICE:-vmg8825-b50b}"
+OC_PROFILE="${OC_PROFILE:-stock}"
 
 usage() {
 	cat <<'EOF'
@@ -27,10 +28,12 @@ Options:
   --all-kmods       Build all kernel modules (CONFIG_ALL_KMODS=y) for self-hosted apk feed
   --cferam PATH     Optional local path to your OWN cferam binary (also generates .ras.bin locally)
   --device NAME     Device profile to build (default: vmg8825-b50b)
+  --oc PROFILE      Optional CPU overclock profile: stock (default), 1200, 1250, 1350, 1400
   -h, --help        Show this help
 
 Examples:
   ./build.sh
+  ./build.sh --oc 1250
   ./build.sh --jobs 8 --all-kmods
   ./build.sh --cferam /path/to/your/cferam.001
 EOF
@@ -44,6 +47,7 @@ while [ $# -gt 0 ]; do
 		--all-kmods) ALL_KMODS=1; shift ;;
 		--cferam) [ $# -ge 2 ] || { echo "Missing argument for $1" >&2; exit 1; }; CFERAM_PATH="$2"; shift 2 ;;
 		--device) [ $# -ge 2 ] || { echo "Missing argument for $1" >&2; exit 1; }; DEVICE="$2"; shift 2 ;;
+		--oc) [ $# -ge 2 ] || { echo "Missing argument for $1" >&2; exit 1; }; OC_PROFILE="$2"; shift 2 ;;
 		-h|--help) usage ;;
 		*) echo "Unknown option: $1" >&2; exit 1 ;;
 	esac
@@ -69,6 +73,31 @@ done
 
 echo "[3/6] Copying bcm63xx_arm / Zyxel VMG8825-B50B overlay..."
 cp -a "$SCRIPT_DIR/openwrt-overlay/." "$BUILD_DIR/"
+
+if [ "$OC_PROFILE" != "stock" ]; then
+	DTS_FILE="$BUILD_DIR/target/linux/bcm63xx_arm/files/arch/arm/boot/dts/broadcom/bcm63138-zyxel-${DEVICE}.dts"
+	[ -f "$DTS_FILE" ] || { echo "ERROR: DTS not found for device '$DEVICE': $DTS_FILE" >&2; exit 1; }
+	OC_MHZ=""
+	OC_MV=""
+	case "$OC_PROFILE" in
+		1200) OC_MHZ=1200 ;;
+		1250) OC_MHZ=1250 ;;
+		1350) OC_MHZ=1350; OC_MV=1015 ;;
+		1400) OC_MHZ=1400; OC_MV=1020 ;;
+		*) echo "ERROR: Unknown --oc profile '$OC_PROFILE' (valid: stock, 1200, 1250, 1350, 1400)" >&2; exit 1 ;;
+	esac
+	echo "  Applying optional boot-time overclock profile: ${OC_PROFILE} (${OC_MHZ} MHz${OC_MV:+, ${OC_MV} mV}, Reset-button safe-boot enabled)"
+	{
+		echo ""
+		echo "&armpll {"
+		echo "	brcm,arm-target-mhz = <${OC_MHZ}>;"
+		if [ -n "$OC_MV" ]; then
+			echo "	brcm,arm-target-mv = <${OC_MV}>;"
+		fi
+		echo "	brcm,safe-boot-gpio-dat = <0xfffe8118 0>;"
+		echo "};"
+	} >> "$DTS_FILE"
+fi
 
 if [ -n "$CFERAM_PATH" ]; then
 	echo "  Including local user-supplied cferam -> cferam-zyxel_${DEVICE}.bin (will also build .ras.bin)"
