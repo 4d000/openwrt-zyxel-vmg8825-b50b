@@ -111,11 +111,11 @@ backup)
 		if [ "$size_dec" -gt 16777216 ]; then
 			out="$OUTDIR/${dev}_${name}.bin.gz"
 			echo "  [DUMP] $dev ($name, $((size_dec / 1048576)) MiB) -> $out (gzip)..."
-			ssh "${SSH_OPTS[@]}" "$TARGET" "if [ -c '/dev/${dev}ro' ]; then cat '/dev/${dev}ro'; else cat '/dev/${dev}'; fi" | gzip -1 > "$out"
+			ssh -n "${SSH_OPTS[@]}" "$TARGET" "if [ -c '/dev/${dev}ro' ]; then cat '/dev/${dev}ro'; else cat '/dev/${dev}'; fi" | gzip -1 > "$out"
 		else
 			out="$OUTDIR/${dev}_${name}.bin"
 			echo "  [DUMP] $dev ($name, $((size_dec / 1024)) KiB) -> $out ..."
-			ssh "${SSH_OPTS[@]}" "$TARGET" "if [ -c '/dev/${dev}ro' ]; then cat '/dev/${dev}ro'; else cat '/dev/${dev}'; fi" > "$out"
+			ssh -n "${SSH_OPTS[@]}" "$TARGET" "if [ -c '/dev/${dev}ro' ]; then cat '/dev/${dev}ro'; else cat '/dev/${dev}'; fi" > "$out"
 			if [ ! -s "$out" ]; then
 				echo "  [WARN] $out is empty — check permissions on $TARGET"
 			fi
