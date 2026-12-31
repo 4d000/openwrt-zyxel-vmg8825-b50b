@@ -11,7 +11,7 @@ Signed-off-by: 4d000 <4d000@users.noreply.github.com>
 diff -Nru a/drivers/hwmon/bcm63138-pvtmon.c b/drivers/hwmon/bcm63138-pvtmon.c
 --- a/drivers/hwmon/bcm63138-pvtmon.c
 +++ b/drivers/hwmon/bcm63138-pvtmon.c
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,294 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Broadcom BCM63138/BCM63136 PVTMON hardware monitoring driver
@@ -131,10 +131,19 @@ diff -Nru a/drivers/hwmon/bcm63138-pvtmon.c b/drivers/hwmon/bcm63138-pvtmon.c
 +	return ret;
 +}
 +
++static bool bcm63138_pvtmon_thresh_valid(u32 raw)
++{
++	u32 adc = raw & PVTMON_DATA_MASK;
++
++	return adc != 0 && adc != PVTMON_DATA_MASK;
++}
++
 +static umode_t bcm63138_pvtmon_is_visible(const void *drvdata,
 +					  enum hwmon_sensor_types type,
 +					  u32 attr, int channel)
 +{
++	const struct bcm63138_pvtmon *priv = drvdata;
++
 +	if (channel != 0)
 +		return 0;
 +
@@ -142,10 +151,14 @@ diff -Nru a/drivers/hwmon/bcm63138-pvtmon.c b/drivers/hwmon/bcm63138-pvtmon.c
 +	case hwmon_temp:
 +		switch (attr) {
 +		case hwmon_temp_input:
-+		case hwmon_temp_max:
-+		case hwmon_temp_crit:
 +		case hwmon_temp_label:
 +			return 0444;
++		case hwmon_temp_max:
++			return bcm63138_pvtmon_thresh_valid(
++				readl(priv->base + PVTMON_WARN_TEMP)) ? 0444 : 0;
++		case hwmon_temp_crit:
++			return bcm63138_pvtmon_thresh_valid(
++				readl(priv->base + PVTMON_RESET_TEMP)) ? 0444 : 0;
 +		default:
 +			return 0;
 +		}
@@ -185,10 +198,14 @@ diff -Nru a/drivers/hwmon/bcm63138-pvtmon.c b/drivers/hwmon/bcm63138-pvtmon.c
 +			return 0;
 +		case hwmon_temp_max:
 +			adc = readl(priv->base + PVTMON_WARN_TEMP);
++			if (!bcm63138_pvtmon_thresh_valid(adc))
++				return -ENODATA;
 +			*val = bcm63138_pvtmon_adc_to_mc(adc);
 +			return 0;
 +		case hwmon_temp_crit:
 +			adc = readl(priv->base + PVTMON_RESET_TEMP);
++			if (!bcm63138_pvtmon_thresh_valid(adc))
++				return -ENODATA;
 +			*val = bcm63138_pvtmon_adc_to_mc(adc);
 +			return 0;
 +		default:

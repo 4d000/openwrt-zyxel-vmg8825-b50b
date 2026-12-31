@@ -101,7 +101,10 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$MNT"
-magic=$(dd if="/dev/$(awk -F: '/"firmware_backup"/{print $1; exit}' /proc/mtd)ro" bs=1 count=2 2>/dev/null | hexdump -v -e '1/2 "%04x"' || true)
+mtd_dev=$(awk -F: '/"firmware_backup"/{print $1; exit}' /proc/mtd)
+mtd_node="/dev/${mtd_dev}ro"
+[ -r "$mtd_node" ] || mtd_node="/dev/${mtd_dev}"
+magic=$(dd if="$mtd_node" bs=1 count=2 2>/dev/null | hexdump -v -e '1/2 "%04x"' || true)
 [ "$magic" = "1985" ] || {
 	echo "ERROR: mtd:firmware_backup does not start with JFFS2 magic (got ${magic:-none})." >&2
 	echo "If firmware_backup does not contain stock Zyxel V5.13 OEM firmware, extract" >&2
@@ -139,9 +142,15 @@ install_blob() {
 			return 0
 			;;
 	esac
+	mkdir -p "$FW_DIR"
 	cp "$src" "$FW_DIR/$dst_name.tmp"
 	mv "$FW_DIR/$dst_name.tmp" "$FW_DIR/$dst_name"
-	grep -qxF "$FW_DIR/$dst_name" /etc/sysupgrade.conf 2>/dev/null || echo "$FW_DIR/$dst_name" >> /etc/sysupgrade.conf
+	if ! grep -qxF "$FW_DIR/$dst_name" /etc/sysupgrade.conf 2>/dev/null; then
+		if [ -s /etc/sysupgrade.conf ] && [ -n "$(tail -c 1 /etc/sysupgrade.conf 2>/dev/null)" ]; then
+			printf '\n' >> /etc/sysupgrade.conf
+		fi
+		printf '%s\n' "$FW_DIR/$dst_name" >> /etc/sysupgrade.conf
+	fi
 	echo "  [OK]   Installed $FW_DIR/$dst_name ($(wc -c < "$FW_DIR/$dst_name") bytes, fw=${ver:-unknown}, added to /etc/sysupgrade.conf)"
 	INSTALLED=$((INSTALLED + 1))
 }

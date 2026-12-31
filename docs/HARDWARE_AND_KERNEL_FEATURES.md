@@ -10,10 +10,10 @@ Central technical reference and implementation tracker for custom Linux 6.18 ker
 | :--- | :--- | :---: | :--- |
 | **4-Core Runner Hardware NAT (`bcm63138_rdp`)** | `bcm63138_rdp` + `nf_flow_table` | **Live-Tested** | 940+ Mbps LAN/WAN NAT at ~6–7% CPU |
 | **Boot-Time Zero-Drift Overclocking** | [`714-clk-bcm-iproc-armpll-bcm63138-overclock.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/714-clk-bcm-iproc-armpll-bcm63138-overclock.patch) | **Live-Tested** | `stock` (1000 MHz), `oc1250` (stock V), `oc1400` (1020 mV AVS); Reset-button safe-boot; pre-built releases + `vmg8825-upgrade --oc` |
-| **Live PVTMON `hwmon` Sensor Driver** | [`715-hwmon-add-bcm63138-pvtmon.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/715-hwmon-add-bcm63138-pvtmon.patch) | **Implemented** | Cross-compiled (`W=1`, 0 warnings) & integrated in `bcm63138.dtsi` + `config-6.18`; exposes SoC die temp + `1VD` core rail via `/sys/class/hwmon/` |
-| **Custom LED Indicators & Thermal Alert** | [`scripts/vmg8825-leds`](../scripts/vmg8825-leds) (`/usr/bin/vmg8825-leds`) | **Implemented** | Presets (`default`, `wireguard`, `usb`) + cron-ready `thermal-check` reading `bcm63138_pvtmon` |
-| **50 MHz `periph_clk` Clocksource** | `716-clocksource-bcm63138-periph-timer.patch` | **Queued** | Cross-compiled (`W=1`, 0 warnings); Timer Channel 3 (`0xfffe8080`, 30-bit 50 MHz, rating 350); staged for integration & live-boot test |
-| **Dynamic `cpufreq` Scaling (`PLLARMC.MDIV`)** | `717-clk-bcm63138-armpll-cpufreq.patch` | **Queued** | Cross-compiled (`W=1`, 0 warnings); 3 dynamic OPPs (50% / 67% / 100% of boot clock); requires `716` + disabling `arm_global_timer` |
+| **Live PVTMON `hwmon` Sensor Driver** | [`715-hwmon-add-bcm63138-pvtmon.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/715-hwmon-add-bcm63138-pvtmon.patch) | **Live-Tested** | Integrated in `bcm63138.dtsi` + `config-6.18`; exposes SoC die temp + `1VD` core rail via `/sys/class/hwmon/` and `lm-sensors` |
+| **Custom LED Indicators & Thermal Alert** | [`scripts/vmg8825-leds`](../scripts/vmg8825-leds) (`/usr/bin/vmg8825-leds`) | **Live-Tested** | Presets (`default`, `wireguard`, `usb`) + cron-ready `thermal-check` reading `bcm63138_pvtmon` |
+| **50 MHz `periph_clk` Clocksource** | [`716-clocksource-bcm63138-periph-timer.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/716-clocksource-bcm63138-periph-timer.patch) | **Live-Tested** | Timer Channel 3 (`0xfffe8080`, 30-bit 50 MHz, rating 350); verified `0.00%` drift across dynamic frequency transitions |
+| **Dynamic `cpufreq` Scaling (`PLLARMC.MDIV`)** | [`717-clk-bcm63138-armpll-cpufreq.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/717-clk-bcm63138-armpll-cpufreq.patch) | **Live-Tested** | 3 dynamic OPPs (50% / 67% / 100% of boot clock, default `ondemand` governor); `global_timer` disabled in DT |
 | **SFP Cage SerDes Link** | `bcm63138` SerDes / `port@7` | **Planned (Deferred)** | I2C EEPROM/DOM probing (`kmod-sfp`) works; SerDes bring-up deferred until SFP transceiver hardware is available for testing |
 | **xDSL / VDSL2 Modem & VoIP FXS** | — | **Not Planned** | Closed-source proprietary Broadcom PHY/DSP stacks (unsupported across mainline OpenWrt) |
 
@@ -92,23 +92,15 @@ Quick CLI check:
 ```sh
 grep . /sys/class/hwmon/hwmon*/name /sys/class/hwmon/hwmon*/temp1_* /sys/class/hwmon/hwmon*/in0_*
 ```
-
-### LuCI Thermal & Voltage Graphs (`collectd` / `luci-app-statistics`)
-Because `bcm63138_pvtmon` registers as a standard Linux `hwmon` device, it integrates directly with `lm-sensors` and LuCI Statistics:
-```sh
-apk update
-apk add lm-sensors luci-app-statistics collectd-mod-sensors
-/etc/init.d/collectd enable && /etc/init.d/collectd restart
-```
-Then open **LuCI → Statistics → Setup → General Plugins → Sensors** (enable `sensors`), save & apply, and view live die temperature and core voltage history under **Statistics → Graphs → Sensors**.
+*(For live historical charts in LuCI and `sensors` CLI output, see [Section 6: LuCI Live Graphs](#6-luci-live-graphs-temperature-core-voltage--cpu-frequency).)*
 
 ---
 
 ## 4. Dynamic `cpufreq` & 50 MHz Peripheral Clocksource (`716` / `717`)
 
 > [!NOTE]
-> **Status: Queued (Cross-Compiled, Pending Hardware Live-Boot Test).**
-> Both patches apply with zero fuzz on top of `714` against Linux `6.18.60` and cross-compile with `W=1` (0 errors, 0 warnings). They are staged outside the default image until live-boot testing on VMG8825-B50B hardware verifies `sched_clock`, `udelay`, and `cpufreq` transitions under load.
+> **Status: Integrated & Live-Tested (Enabled by Default).**
+> Both [`716-clocksource-bcm63138-periph-timer.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/716-clocksource-bcm63138-periph-timer.patch) and [`717-clk-bcm63138-armpll-cpufreq.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/717-clk-bcm63138-armpll-cpufreq.patch) are enabled in `config-6.18` and `bcm63138.dtsi` (with `ondemand` as the default governor), verified with `0.00%` clock drift across `700 / 933 / 1400 MHz` on live hardware.
 
 ### Why a Separate Clocksource Is Required
 On BCM63138, `arm_global_timer` and `arm_twd_timer` both derive from `axi_clk = armpll / 2`. If `armpll` scales dynamically at runtime:
@@ -116,16 +108,16 @@ On BCM63138, `arm_global_timer` and `arm_twd_timer` both derive from `axi_clk = 
 2. Even without the veto, changing `arm_global_timer`'s input clock would cause wall-clock drift and break `sched_clock` / `udelay`.
 
 ### Architecture (`716` + `717`)
-1. **50 MHz `periph_clk` Clocksource (`716-clocksource-bcm63138-periph-timer.patch`):**
-   - Adds `drivers/clocksource/timer-bcm63138-periph.c` (`CONFIG_BCM63138_PERIPH_TIMER`).
+1. **50 MHz `periph_clk` Clocksource ([`716-clocksource-bcm63138-periph-timer.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/716-clocksource-bcm63138-periph-timer.patch)):**
+   - Adds `drivers/clocksource/timer-bcm63138-periph.c` (`CONFIG_BCM63138_PERIPH_TIMER=y`).
    - Uses **Timer Channel 3** in `TIMR_PHYS_BASE = 0xfffe8080` (`TimerCtl3` `+0x0c`, `TimerCnt3` `+0x1c`, `TimerMask` `+0x20` bit 3 masked, `TimerInts` `+0x24` bit 3 cleared).
-   - **Zero conflict** with `bcm7038_wdt` (`+0x28..+0x2f`) or `syscon-reboot` (`SoftRst` at `+0x34`); uses `of_iomap()` without exclusive `request_mem_region()`.
+   - **Zero conflict** with `bcm6345-wdt` (`+0x28..+0x2f`) or `syscon-reboot` (`SoftRst` at `+0x34`); uses `of_iomap()` without exclusive `request_mem_region()`.
    - Runs off fixed **50 MHz `periph_clk`** (independent of `armpll`): 30-bit free-running counter (20 ns resolution, 21.47 s wrap), **rating 350** (outranks `arm_global_timer`'s 300).
    - Self-verifying init probe confirms Timer 3 ticks and auto-detects up vs. down count direction.
    - Registers **clocksource**, **`sched_clock`**, and a wrap-safe **ARM `delay_timer`** (`raw_30bit << 2` at `4 * rate = 200 MHz`, 5 ns resolution, preventing 30-bit wrap glitches in `arch/arm/lib/delay.c`).
-2. **Dynamic `PLLARMC.MDIV` `cpufreq` (`717-clk-bcm63138-armpll-cpufreq.patch`):**
+2. **Dynamic `PLLARMC.MDIV` `cpufreq` ([`717-clk-bcm63138-armpll-cpufreq.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/717-clk-bcm63138-armpll-cpufreq.patch)):**
    - Extends `drivers/clk/bcm/clk-iproc-armpll.c` with `.determine_rate` and `.set_rate` for `brcm,bcm63138-armpll`, scaling `PLLARMC.MDIV` (`2..10`) inside `stop_machine()` with `WR_ACCESS` (`0x00a5a501`), matching Broadcom SDK `clk-bcm63xx.c`.
-   - Adds `drivers/cpufreq/bcm63138-cpufreq.c` (`CONFIG_ARM_BCM63138_CPUFREQ`):
+   - Adds `drivers/cpufreq/bcm63138-cpufreq.c` (`CONFIG_ARM_BCM63138_CPUFREQ=y`):
      - Dynamically derives **3 OPPs** (`MDIV = 4, 3, 2` → **50% / 67% / 100%** of the active boot frequency) via `clk_get_rate()` + `clk_round_rate()` — automatically adapting to:
        - **Stock:** `500 / 667 / 1000 MHz`
        - **OC1250:** `625 / 833 / 1250 MHz`
@@ -134,13 +126,18 @@ On BCM63138, `arm_global_timer` and `arm_twd_timer` both derive from `axi_clk = 
      - Shared dual-core policy (`policy0`, `affected_cpus = 0 1`, `transition_latency = 50 µs`).
      - Safety guard refuses to register (`-EBUSY`) if `arm_global_timer` is still active.
    - **`smp_twd.c` Compatibility:** `local_timer` (`arm,cortex-a9-twd-timer`, rating 350) already registers `twd_clk_nb` on `axi_clk` (`armpll / 2`), automatically updating per-CPU clockevents on `POST_RATE_CHANGE`. All UART/WDT/DMA peripherals run off fixed 50 MHz `periph_clk`.
+   - **Device Tree & Kernel Config:** `bcm63138.dtsi` disables `global_timer` (`status = "disabled";`) and wires `clocks = <&periph_clk>;` on `timer@80`; `config-6.18` enables `CONFIG_BCM63138_PERIPH_TIMER=y`, `CONFIG_CPU_FREQ=y`, `CONFIG_CPU_FREQ_STAT=y`, and governors (`ondemand` default, `schedutil`, `performance`, `powersave`, `userspace`).
 
-### Critical Integration Caveats
-- **`arm_global_timer` MUST be disabled** when enabling `cpufreq` (`# CONFIG_ARM_GLOBAL_TIMER is not set` and `# CONFIG_CLKSRC_ARM_GLOBAL_TIMER_SCHED_CLOCK is not set`, or `global_timer { status = "disabled"; }` in DT), both to avoid its `PRE_RATE_CHANGE` `-EBUSY` veto and so `sched_clock` / `delay_timer` stay on the 50 MHz `periph_clk` timer.
-- **Required `config-6.18` knobs when enabling:**
-  - Disable `CONFIG_ARM_GLOBAL_TIMER` and `CONFIG_CLKSRC_ARM_GLOBAL_TIMER_SCHED_CLOCK`.
-  - Enable `CONFIG_BCM63138_PERIPH_TIMER=y`, `CONFIG_CPU_FREQ=y`, `CONFIG_ARM_BCM63138_CPUFREQ=y`, and governors (`CONFIG_CPU_FREQ_GOV_ONDEMAND=y`, `CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y`, `CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND=y`).
-- **Optional DT tidy-up:** Add `clocks = <&periph_clk>;` to `timer@80` and `always-on;` to `local_timer` in `bcm63138.dtsi`.
+### Real-World Benefits & Trade-Offs of Variable Clock (`cpufreq`)
+Because Broadcom's **4-core Runner HW NAT** handles standard Gigabit LAN/WAN routing off-CPU, the ARM Cortex-A9 cores spend **90–95%+ of daily uptime nearly idle**.
+
+- **Cooler 24/7 idle operation & hardware longevity:** Under `ondemand` (default), the CPU and L2 cache drop to **50% clock** (`500 MHz` stock, `625 MHz` OC1250, `700 MHz` OC1400) at idle, cutting dynamic switching power ($P_{\text{dyn}} \propto f \cdot V^2$) roughly in half inside the passively cooled enclosure.
+- **Instant full-speed burst:** Under WireGuard, OpenVPN, SQM/CAKE, AdGuard Home, USB/Samba, or LuCI load, `ondemand` scales immediately to **100% clock** (`1000` / `1250` / `1400 MHz`) and drops back when idle.
+- **Zero clock drift & zero HW NAT impact:** `bcm63138_periph_timer` runs off the independent 50 MHz `periph_clk` (verified `0.00%` drift across `700 / 933 / 1400 MHz`), and Runner HW NAT operates on its own clock domain.
+- **Trade-off (when to pin `performance`):** Each `PLLARMC.MDIV` step executes inside `stop_machine()` (~50 µs brief pause across both cores). For normal routing, VPN, and NAS use this is imperceptible; if you run ultra-latency-sensitive **software-only** SQM/CAKE at high line rates and want zero transition jitter, switch live to `performance` without rebooting:
+  ```sh
+  echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+  ```
 
 ---
 
@@ -178,7 +175,7 @@ vmg8825-leds preset wireguard           # Uses wg0 on green:dsl (VMG8825) / gree
 vmg8825-leds preset wireguard wg1 green:sfp   # Custom interface and LED
 
 # 3. Bind an unused front-panel LED to USB / disk activity:
-#    (Uses usbport if kmod-ledtrig-usbport is installed, else disk-activity / usb-host)
+#    (Uses usbport via kmod-usb-ledtrig-usbport, bundled in release images, else disk-activity / usb-host)
 vmg8825-leds preset usb
 vmg8825-leds preset usb green:sfp
 
@@ -201,16 +198,7 @@ Then reload cron:
 
 ---
 
-## 6. Related Documentation
-
-- **[docs/OVERCLOCKING.md](OVERCLOCKING.md)** — Full overclocking workflow, silicon lottery testing (`bcm63138_oc.c`), and Reset-button recovery.
-- **[docs/TINKERING_AND_HARDWARE.md](TINKERING_AND_HARDWARE.md)** — NAND MTD layout, CFE serial console, PCIe/DSA/SFP/GPIO map, and `vmg8825-diag`.
-- **[docs/CONTRIBUTING_AND_PORTING.md](CONTRIBUTING_AND_PORTING.md)** — Local builds (`./build.sh`), SFP SerDes roadmap, and upstreaming plan.
-
-
----
-
-## LuCI Live Graphs (Temperature, Core Voltage & CPU Frequency)
+## 6. LuCI Live Graphs (Temperature, Core Voltage & CPU Frequency)
 
 Because `bcm63138_pvtmon` registers as a standard Linux `hwmon` device (`/sys/class/hwmon/hwmon0/`) and `bcm63138-cpufreq` registers standard `cpufreq` sysfs nodes, OpenWrt's official **LuCI Statistics** plugin graphs all three natively (storing RRD data in `/tmp/rrd` in RAM for zero SLC NAND wear):
 
@@ -224,7 +212,7 @@ uci commit luci_statistics
 /etc/init.d/uhttpd restart
 ```
 
-Open **LuCI → Statistics → Graphs** to view live historical charts for **Sensors** (`SoC Die` °C + `1VD Core` V) and **CPU Frequency** (`700 / 933 / 1400 MHz`).
+Open **LuCI → Statistics → Graphs** to view live historical charts for **Sensors** (`SoC Die` °C + `1VD Core` V) and **CPU Frequency** (`500 / 667 / 1000 MHz` stock, `625 / 833 / 1250 MHz` OC1250, or `700 / 933 / 1400 MHz` OC1400).
 
 For a quick CLI readout via `lm-sensors`:
 ```text
@@ -237,14 +225,8 @@ SoC Die:      +48.4°C  (high = +118.5°C, crit = +133.2°C)
 
 ---
 
-## Real-World Benefits & Trade-Offs of Variable Clock (`cpufreq`)
+## 7. Related Documentation
 
-Because Broadcom's **4-core Runner HW NAT** handles standard Gigabit LAN/WAN routing off-CPU, the ARM Cortex-A9 cores spend **90–95%+ of daily uptime nearly idle**.
-
-- **Cooler 24/7 idle operation & hardware longevity:** Under `ondemand` (default), the CPU and L2 cache drop to **50% clock** (`500 MHz` stock, `625 MHz` OC1250, `700 MHz` OC1400) at idle, cutting dynamic switching power ($P_{\text{dyn}} \propto f \cdot V^2$) roughly in half inside the passively cooled enclosure.
-- **Instant full-speed burst:** Under WireGuard, OpenVPN, SQM/CAKE, AdGuard Home, USB/Samba, or LuCI load, `ondemand` scales immediately to **100% clock** (`1000` / `1250` / `1400 MHz`) and drops back when idle.
-- **Zero clock drift & zero HW NAT impact:** `bcm63138_periph_timer` runs off the independent 50 MHz `periph_clk` (verified `0.00%` drift across `700 / 933 / 1400 MHz`), and Runner HW NAT operates on its own clock domain.
-- **Trade-off (when to pin `performance`):** Each `PLLARMC.MDIV` step executes inside `stop_machine()` (~50 µs brief pause across both cores). For normal routing, VPN, and NAS use this is imperceptible; if you run ultra-latency-sensitive **software-only** SQM/CAKE at high line rates and want zero transition jitter, switch live to `performance` without rebooting:
-  ```sh
-  echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
-  ```
+- **[docs/OVERCLOCKING.md](OVERCLOCKING.md)** — Full overclocking workflow, silicon lottery testing (`bcm63138_oc.c`), and Reset-button recovery.
+- **[docs/TINKERING_AND_HARDWARE.md](TINKERING_AND_HARDWARE.md)** — NAND MTD layout, CFE serial console, PCIe/DSA/SFP/GPIO map, and `vmg8825-diag`.
+- **[docs/CONTRIBUTING_AND_PORTING.md](CONTRIBUTING_AND_PORTING.md)** — Local builds (`./build.sh`), SFP SerDes roadmap, and upstreaming plan.

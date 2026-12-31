@@ -17,15 +17,16 @@ Subject: [PATCH] clk/cpufreq: add BCM63138 ARMPLL PLLARMC.MDIV dynamic scaling a
 
 --- a/drivers/clk/bcm/clk-iproc-armpll.c	2026-12-30 21:22:36.607020570 +0100
 +++ b/drivers/clk/bcm/clk-iproc-armpll.c	2026-12-30 21:23:38.151535251 +0100
-@@ -10,6 +10,7 @@
+@@ -10,6 +10,8 @@
  #include <linux/clkdev.h>
  #include <linux/of_address.h>
  #include <linux/math64.h>
++#include <linux/cpu.h>
 +#include <linux/stop_machine.h>
  
  #include "clk-iproc.h"
  
-@@ -496,6 +497,119 @@
+@@ -519,6 +521,129 @@
  	return pll->rate;
  }
  
@@ -71,9 +72,17 @@ Subject: [PATCH] clk/cpufreq: add BCM63138 ARMPLL PLLARMC.MDIV dynamic scaling a
 +	if (!vco)
 +		return -EINVAL;
 +
-+	mdiv = clamp_t(unsigned int, DIV_ROUND_CLOSEST_ULL(vco, req->rate),
++	mdiv = clamp_t(u64, DIV_ROUND_CLOSEST_ULL(vco, req->rate),
 +		       BCM63138_ARMPLL_MIN_MDIV, BCM63138_ARMPLL_MAX_MDIV);
 +	req->rate = div_u64(vco, mdiv);
++	if (req->rate > req->max_rate && mdiv < BCM63138_ARMPLL_MAX_MDIV) {
++		mdiv++;
++		req->rate = div_u64(vco, mdiv);
++	}
++	if (req->rate < req->min_rate && mdiv > BCM63138_ARMPLL_MIN_MDIV) {
++		mdiv--;
++		req->rate = div_u64(vco, mdiv);
++	}
 +
 +	return 0;
 +}
@@ -115,7 +124,7 @@ Subject: [PATCH] clk/cpufreq: add BCM63138 ARMPLL PLLARMC.MDIV dynamic scaling a
 +	if (!vco)
 +		return -EINVAL;
 +
-+	mdiv = clamp_t(unsigned int, DIV_ROUND_CLOSEST_ULL(vco, rate),
++	mdiv = clamp_t(u64, DIV_ROUND_CLOSEST_ULL(vco, rate),
 +		       BCM63138_ARMPLL_MIN_MDIV, BCM63138_ARMPLL_MAX_MDIV);
 +	cur_mdiv = __get_mdiv(pll);
 +	if (cur_mdiv == (int)mdiv) {
@@ -127,8 +136,10 @@ Subject: [PATCH] clk/cpufreq: add BCM63138 ARMPLL PLLARMC.MDIV dynamic scaling a
 +	arg.mdiv = mdiv;
 +
 +	/* Quiesce all CPUs while switching PLLARMC.MDIV, matching Broadcom SDK */
-+	ret = stop_machine(bcm63138_armpll_set_mdiv_cb, &arg,
-+			   cpumask_of(smp_processor_id()));
++	cpus_read_lock();
++	ret = stop_machine_cpuslocked(bcm63138_armpll_set_mdiv_cb, &arg,
++				      cpumask_of(cpumask_first(cpu_online_mask)));
++	cpus_read_unlock();
 +	if (ret)
 +		return ret;
 +
@@ -145,7 +156,7 @@ Subject: [PATCH] clk/cpufreq: add BCM63138 ARMPLL PLLARMC.MDIV dynamic scaling a
  static const struct clk_ops iproc_arm_pll_ops = {
  	.recalc_rate = iproc_arm_pll_recalc_rate,
  };
-@@ -518,7 +632,10 @@
+@@ -541,7 +666,10 @@
  	bcm63138_armpll_apply_oc(node, pll->base);
  
  	init.name = node->name;
@@ -159,7 +170,7 @@ Subject: [PATCH] clk/cpufreq: add BCM63138 ARMPLL PLLARMC.MDIV dynamic scaling a
  	init.parent_names = (parent_name ? &parent_name : NULL);
 --- a/drivers/cpufreq/bcm63138-cpufreq.c	1970-01-01 01:00:00.000000000 +0100
 +++ b/drivers/cpufreq/bcm63138-cpufreq.c	2026-12-30 21:24:58.692480836 +0100
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,207 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Broadcom BCM63138 ARMPLL dynamic CPUfreq driver
@@ -187,6 +198,7 @@ Subject: [PATCH] clk/cpufreq: add BCM63138 ARMPLL PLLARMC.MDIV dynamic scaling a
 +#include <linux/cpumask.h>
 +#include <linux/err.h>
 +#include <linux/init.h>
++#include <linux/math64.h>
 +#include <linux/module.h>
 +#include <linux/of.h>
 +#include <linux/slab.h>
@@ -255,7 +267,8 @@ Subject: [PATCH] clk/cpufreq: add BCM63138 ARMPLL PLLARMC.MDIV dynamic scaling a
 +static int __init bcm63138_cpufreq_module_init(void)
 +{
 +	static const unsigned int mdivs[] = { 4, 3, 2 };
-+	unsigned long boot_rate, vco_rate;
++	unsigned long boot_rate;
++	u64 vco_rate;
 +	unsigned int i, count = 0;
 +	int ret;
 +
@@ -295,7 +308,7 @@ Subject: [PATCH] clk/cpufreq: add BCM63138 ARMPLL PLLARMC.MDIV dynamic scaling a
 +	}
 +
 +	/* Boot-time MDIV is 2 (VCO = 2 * boot_rate) */
-+	vco_rate = boot_rate * 2;
++	vco_rate = (u64)boot_rate * 2;
 +
 +	bcm63138_freq_table = kcalloc(ARRAY_SIZE(mdivs) + 1,
 +				      sizeof(*bcm63138_freq_table),
@@ -307,7 +320,7 @@ Subject: [PATCH] clk/cpufreq: add BCM63138 ARMPLL PLLARMC.MDIV dynamic scaling a
 +
 +	for (i = 0; i < ARRAY_SIZE(mdivs); i++) {
 +		long rounded = clk_round_rate(bcm63138_armpll_clk,
-+					      vco_rate / mdivs[i]);
++					      div_u64(vco_rate, mdivs[i]));
 +		unsigned int freq_khz;
 +
 +		if (rounded <= 0)

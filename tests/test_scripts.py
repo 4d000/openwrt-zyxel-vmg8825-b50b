@@ -485,5 +485,90 @@ class TestVMG8828Calibration(unittest.TestCase):
         self.assertNotIn("pcie/2/1/macaddr=", out)
 
 
+class TestShellScripts(unittest.TestCase):
+    def test_vmg8825_leds_edge_cases(self):
+        script = str(REPO_ROOT / "scripts/vmg8825-leds")
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            leds = td / "leds"
+            hwmon = td / "hwmon"
+            board = td / "board_name"
+            board.write_text("zyxel,vmg8828-b50b\n", encoding="utf-8")
+
+            # Create mock hwmon0 (unrelated) and hwmon1 (bcm63138_pvtmon)
+            (hwmon / "hwmon0").mkdir(parents=True)
+            (hwmon / "hwmon0/name").write_text("other_sensor\n", encoding="utf-8")
+            (hwmon / "hwmon1").mkdir(parents=True)
+            (hwmon / "hwmon1/name").write_text("bcm63138_pvtmon\n", encoding="utf-8")
+            (hwmon / "hwmon1/temp1_input").write_text("-500\n", encoding="utf-8")
+            (hwmon / "hwmon1/in0_input").write_text("985\n", encoding="utf-8")
+
+            # Create mock red:fault LED (no red:wan-online -> tests fallback)
+            fault_led = leds / "red:fault"
+            fault_led.mkdir(parents=True)
+            (fault_led / "trigger").write_text("[none] timer default-on\n", encoding="utf-8")
+            (fault_led / "brightness").write_text("0\n", encoding="utf-8")
+            (fault_led / "max_brightness").write_text("1\n", encoding="utf-8")
+            (fault_led / "delay_on").write_text("500\n", encoding="utf-8")
+            (fault_led / "delay_off").write_text("500\n", encoding="utf-8")
+
+            env = {
+                "PATH": "/usr/bin:/bin",
+                "VMG8825_LEDS_DIR": str(leds),
+                "VMG8825_HWMON_DIR": str(hwmon),
+                "VMG8825_BOARD_FILE": str(board),
+            }
+
+            # 1. Status with negative sub-zero temp (-0.5 C) and hwmon1 core voltage
+            r = subprocess.run([script, "status"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("SoC Temp: -0.5 C", r.stdout)
+            self.assertIn("Core Volt: 985 mV", r.stdout)
+
+            # 2. thermal-check alert at 75 C using hwmon1 + fallback red:fault
+            (hwmon / "hwmon1/temp1_input").write_text("78200\n", encoding="utf-8")
+            r = subprocess.run([script, "thermal-check", "75"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("ALERT: SoC temp 78.2 C >= 75 C", r.stdout)
+            self.assertIn("red:fault", r.stdout)
+            self.assertEqual((fault_led / "trigger").read_text(encoding="utf-8").strip(), "timer")
+
+            # 3. thermal-check rejects malformed "-" temperature without shell arithmetic crash
+            (hwmon / "hwmon1/temp1_input").write_text("-\n", encoding="utf-8")
+            r = subprocess.run([script, "thermal-check", "75"], env=env, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("invalid temperature reading", r.stderr)
+
+            # 4. preset usb with nonexistent explicit LED reports LED not found
+            r = subprocess.run([script, "preset", "usb", "nonexistent:led"], env=env, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("not found", r.stderr)
+
+    def test_vmg8825_upgrade_help_and_build_validation(self):
+        r = subprocess.run(
+            [str(REPO_ROOT / "scripts/vmg8825-upgrade"), "--help"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("vmg8825-upgrade --oc PROFILE", r.stdout)
+
+        r = subprocess.run(
+            [str(REPO_ROOT / "build.sh"), "--oc", "9999"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Unknown --oc profile", r.stderr)
+
+        r = subprocess.run(
+            [str(REPO_ROOT / "build.sh"), "--cferam", "/nonexistent/cferam.001"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not readable", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,36 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
+# Validate arguments upfront before touching $BUILD_DIR
+case "$JOBS" in
+	''|*[!0-9]*|0) echo "ERROR: --jobs must be a positive integer (got '$JOBS')" >&2; exit 1 ;;
+esac
+
+OC_MHZ=""
+OC_MV=""
+case "$OC_PROFILE" in
+	stock) ;;
+	1200) OC_MHZ=1200 ;;
+	1250) OC_MHZ=1250 ;;
+	1350) OC_MHZ=1350; OC_MV=1015 ;;
+	1400) OC_MHZ=1400; OC_MV=1020 ;;
+	*) echo "ERROR: Unknown --oc profile '$OC_PROFILE' (valid: stock, 1200, 1250, 1350, 1400)" >&2; exit 1 ;;
+esac
+
+CONFIG_FILE="${CONFIG_FILE:-${DEVICE}.diffconfig}"
+if [ ! -f "$SCRIPT_DIR/openwrt-overlay/target/linux/bcm63xx_arm/$CONFIG_FILE" ]; then
+	echo "ERROR: Diffconfig not found for device '$DEVICE': $CONFIG_FILE" >&2
+	exit 1
+fi
+if [ "$OC_PROFILE" != "stock" ] && [ ! -f "$SCRIPT_DIR/openwrt-overlay/target/linux/bcm63xx_arm/files/arch/arm/boot/dts/broadcom/bcm63138-zyxel-${DEVICE}.dts" ]; then
+	echo "ERROR: DTS not found for device '$DEVICE'" >&2
+	exit 1
+fi
+if [ -n "$CFERAM_PATH" ] && [ ! -r "$CFERAM_PATH" ]; then
+	echo "ERROR: --cferam file not readable: $CFERAM_PATH" >&2
+	exit 1
+fi
+
 echo "[1/6] Preparing upstream OpenWrt source in $BUILD_DIR (commit $OPENWRT_COMMIT)..."
 if [ ! -d "$BUILD_DIR/.git" ]; then
 	git init "$BUILD_DIR"
@@ -77,18 +107,11 @@ cp -a "$SCRIPT_DIR/openwrt-overlay/." "$BUILD_DIR/"
 if [ "$OC_PROFILE" != "stock" ]; then
 	DTS_FILE="$BUILD_DIR/target/linux/bcm63xx_arm/files/arch/arm/boot/dts/broadcom/bcm63138-zyxel-${DEVICE}.dts"
 	[ -f "$DTS_FILE" ] || { echo "ERROR: DTS not found for device '$DEVICE': $DTS_FILE" >&2; exit 1; }
-	OC_MHZ=""
-	OC_MV=""
-	case "$OC_PROFILE" in
-		1200) OC_MHZ=1200 ;;
-		1250) OC_MHZ=1250 ;;
-		1350) OC_MHZ=1350; OC_MV=1015 ;;
-		1400) OC_MHZ=1400; OC_MV=1020 ;;
-		*) echo "ERROR: Unknown --oc profile '$OC_PROFILE' (valid: stock, 1200, 1250, 1350, 1400)" >&2; exit 1 ;;
-	esac
+	# Idempotent: strip any previously injected OC block before appending
+	sed -i '/^\/\* vmg8825-oc-begin \*\/$/,/^\/\* vmg8825-oc-end \*\/$/d' "$DTS_FILE"
 	echo "  Applying optional boot-time overclock profile: ${OC_PROFILE} (${OC_MHZ} MHz${OC_MV:+, ${OC_MV} mV}, Reset-button safe-boot enabled)"
 	{
-		echo ""
+		echo "/* vmg8825-oc-begin */"
 		echo "&armpll {"
 		echo "	brcm,arm-target-mhz = <${OC_MHZ}>;"
 		if [ -n "$OC_MV" ]; then
@@ -96,6 +119,7 @@ if [ "$OC_PROFILE" != "stock" ]; then
 		fi
 		echo "	brcm,safe-boot-gpio-dat = <0xfffe8118 0>;"
 		echo "};"
+		echo "/* vmg8825-oc-end */"
 	} >> "$DTS_FILE"
 fi
 
@@ -109,7 +133,6 @@ cd "$BUILD_DIR"
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-CONFIG_FILE="${CONFIG_FILE:-${DEVICE}.diffconfig}"
 echo "[5/6] Configuring target ($CONFIG_FILE)..."
 cp "target/linux/bcm63xx_arm/$CONFIG_FILE" .config
 if [ "$ALL_KMODS" = "1" ]; then
@@ -123,8 +146,8 @@ EXTRA_MAKE_ARGS=()
 if [ "$ALL_KMODS" = "1" ]; then
 	EXTRA_MAKE_ARGS+=(IGNORE_ERRORS=m)
 fi
-make download -j"$JOBS" "${EXTRA_MAKE_ARGS[@]}"
-make -j"$JOBS" V=s "${EXTRA_MAKE_ARGS[@]}"
+make download -j"$JOBS" ${EXTRA_MAKE_ARGS[@]+"${EXTRA_MAKE_ARGS[@]}"}
+make -j"$JOBS" V=s ${EXTRA_MAKE_ARGS[@]+"${EXTRA_MAKE_ARGS[@]}"}
 
 echo ""
 echo "Build complete! Output images:"

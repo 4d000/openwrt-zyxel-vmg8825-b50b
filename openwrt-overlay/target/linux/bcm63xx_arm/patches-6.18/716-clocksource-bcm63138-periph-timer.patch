@@ -47,7 +47,7 @@ legacy UBUS timer block (TIMR_PHYS_BASE = 0xfffe8080, compatible
  obj-$(CONFIG_CLKSRC_STM32_LP)	+= timer-stm32-lp.o
 --- a/drivers/clocksource/timer-bcm63138-periph.c	1970-01-01 01:00:00.000000000 +0100
 +++ b/drivers/clocksource/timer-bcm63138-periph.c	2026-12-30 21:23:38.115535722 +0100
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,210 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Broadcom BCM63138 50 MHz peripheral timer clocksource
@@ -173,13 +173,16 @@ legacy UBUS timer block (TIMR_PHYS_BASE = 0xfffe8080, compatible
 +	bcm63138_timer_cnt_reg = bcm63138_timer_base + BCM63138_TIMER_CNT3;
 +
 +	clk = of_clk_get(np, 0);
-+	if (!IS_ERR(clk)) {
-+		if (!clk_prepare_enable(clk)) {
-+			unsigned long clk_rate = clk_get_rate(clk);
++	if (IS_ERR(clk)) {
++		clk = NULL;
++	} else if (clk_prepare_enable(clk)) {
++		clk_put(clk);
++		clk = NULL;
++	} else {
++		unsigned long clk_rate = clk_get_rate(clk);
 +
-+			if (clk_rate)
-+				rate = clk_rate;
-+		}
++		if (clk_rate)
++			rate = clk_rate;
 +	}
 +
 +	/* Stop Timer 3, mask its interrupt, and clear any stale interrupt bit */
@@ -206,11 +209,8 @@ legacy UBUS timer block (TIMR_PHYS_BASE = 0xfffe8080, compatible
 +
 +	if (c2 == c1) {
 +		pr_warn("bcm63138-periph-timer: Timer 3 did not advance, aborting\n");
-+		writel(0, bcm63138_timer_base + BCM63138_TIMER_CTL3);
-+		iounmap(bcm63138_timer_base);
-+		bcm63138_timer_base = NULL;
-+		bcm63138_timer_cnt_reg = NULL;
-+		return -ENODEV;
++		ret = -ENODEV;
++		goto err_cleanup;
 +	}
 +
 +	delta_up = (c2 - c1) & BCM63138_TIMER_COUNT_MASK;
@@ -224,11 +224,7 @@ legacy UBUS timer block (TIMR_PHYS_BASE = 0xfffe8080, compatible
 +	if (ret) {
 +		pr_err("bcm63138-periph-timer: clocksource_register_hz failed (%d)\n",
 +		       ret);
-+		writel(0, bcm63138_timer_base + BCM63138_TIMER_CTL3);
-+		iounmap(bcm63138_timer_base);
-+		bcm63138_timer_base = NULL;
-+		bcm63138_timer_cnt_reg = NULL;
-+		return ret;
++		goto err_cleanup;
 +	}
 +
 +	sched_clock_register(counting_down ? bcm63138_timer_read_down_raw :
@@ -247,6 +243,17 @@ legacy UBUS timer block (TIMR_PHYS_BASE = 0xfffe8080, compatible
 +		bcm63138_periph_cs.rating);
 +
 +	return 0;
++
++err_cleanup:
++	writel(0, bcm63138_timer_base + BCM63138_TIMER_CTL3);
++	iounmap(bcm63138_timer_base);
++	bcm63138_timer_base = NULL;
++	bcm63138_timer_cnt_reg = NULL;
++	if (clk) {
++		clk_disable_unprepare(clk);
++		clk_put(clk);
++	}
++	return ret;
 +}
 +
 +TIMER_OF_DECLARE(bcm63138_periph_timer, "brcm,bcm63138-timer",

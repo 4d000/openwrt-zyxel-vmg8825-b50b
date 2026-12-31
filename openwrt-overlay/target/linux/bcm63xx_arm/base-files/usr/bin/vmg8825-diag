@@ -18,11 +18,68 @@ echo "--- System ---"
 [ -f /etc/openwrt_release ] && grep -E '^DISTRIB_(RELEASE|REVISION|TARGET|DESCRIPTION)=' /etc/openwrt_release
 echo "Kernel : $(uname -a)"
 echo "Uptime : $(uptime)"
+if [ -r /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq ]; then
+	cur_khz=$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq 2>/dev/null || true)
+	gov=$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor 2>/dev/null || echo "unknown")
+	avail_khz=$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_available_frequencies 2>/dev/null || true)
+	case "$cur_khz" in
+		''|*[!0-9]*) ;;
+		*)
+			avail_mhz=""
+			for f in $avail_khz; do
+				case "$f" in
+					''|*[!0-9]*) ;;
+					*) avail_mhz="${avail_mhz}${avail_mhz:+ }$((f / 1000))" ;;
+				esac
+			done
+			echo "CPUFreq: $((cur_khz / 1000)) MHz (governor=${gov}${avail_mhz:+, avail=${avail_mhz} MHz})"
+			;;
+	esac
+fi
 if [ -r /sys/kernel/debug/clk/clk_summary ]; then
 	arm_hz=$(awk '$1 == "armpll" {print $5; exit}' /sys/kernel/debug/clk/clk_summary 2>/dev/null || true)
-	[ -n "${arm_hz:-}" ] && echo "CPU Clk: $((arm_hz / 1000000)) MHz (armpll=${arm_hz} Hz)"
+	case "$arm_hz" in
+		''|*[!0-9]*) ;;
+		*) echo "CPU Clk: $((arm_hz / 1000000)) MHz (armpll=${arm_hz} Hz)" ;;
+	esac
 fi
-free -m | awk 'NR<=2{print}'
+hwmon_dir=""
+for h in /sys/class/hwmon/hwmon*; do
+	[ -r "${h}/temp1_input" ] || continue
+	hname=$(cat "${h}/name" 2>/dev/null || true)
+	case "$hname" in
+		*pvtmon*|*bcm63138*) hwmon_dir="$h"; break ;;
+	esac
+	[ -z "$hwmon_dir" ] && hwmon_dir="$h"
+done
+if [ -n "$hwmon_dir" ]; then
+	temp_mc=$(cat "${hwmon_dir}/temp1_input" 2>/dev/null || true)
+	temp_str=""
+	case "$temp_mc" in
+		''|'-') ;;
+		-*)
+			case "${temp_mc#-}" in
+				''|*[!0-9]*) ;;
+				*)
+					abs_mc=$((-temp_mc))
+					temp_str="-$((abs_mc / 1000)).$(((abs_mc % 1000) / 100)) C"
+					;;
+			esac
+			;;
+		*[!0-9]*) ;;
+		*)
+			temp_str="$((temp_mc / 1000)).$(((temp_mc % 1000) / 100)) C"
+			;;
+	esac
+	volt_mv=$(cat "${hwmon_dir}/in0_input" 2>/dev/null || true)
+	volt_str=""
+	case "$volt_mv" in
+		''|*[!0-9]*) ;;
+		*) volt_str=" | CoreV: ${volt_mv} mV" ;;
+	esac
+	[ -n "$temp_str" ] && echo "PVTMON : DieTemp: ${temp_str}${volt_str}"
+fi
+(free -m 2>/dev/null || free) | awk 'NR<=2{print}'
 
 echo ""
 echo "--- Active NAND Bank & MTD Layout ---"
@@ -37,7 +94,7 @@ fw_sw=$(uci -q get firewall.@defaults[0].flow_offloading || echo "unset")
 fw_hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo "unset")
 echo "UCI flow_offloading=${fw_sw} flow_offloading_hw=${fw_hw}"
 if [ -r /proc/net/nf_conntrack ]; then
-	total_flows=$(wc -l < /proc/net/nf_conntrack)
+	total_flows=$(wc -l < /proc/net/nf_conntrack | tr -d ' ')
 	hw_flows=$(grep -c 'HW_OFFLOAD' /proc/net/nf_conntrack 2>/dev/null) || true
 	echo "Active conntrack flows: ${total_flows} (HW_OFFLOAD: ${hw_flows:-0})"
 fi

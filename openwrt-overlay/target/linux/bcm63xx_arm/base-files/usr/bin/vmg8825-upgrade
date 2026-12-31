@@ -11,23 +11,32 @@
 
 set -eu
 
-BOARD=$(cat /tmp/sysinfo/board_name 2>/dev/null || true)
-case "$BOARD" in
-	zyxel,vmg8825-b50b) BOARD_PREFIX="openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b" ;;
-	zyxel,vmg8828-b50b) BOARD_PREFIX="openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b" ;;
-	*)
-		echo "vmg8825-upgrade: unsupported board '${BOARD:-unknown}'." >&2
-		exit 1
-		;;
-esac
+usage() {
+	cat <<'EOF'
+Usage:
+  vmg8825-upgrade                Download, verify SHA-256, and flash latest release (keeps config & OC profile)
+  vmg8825-upgrade --check        Check latest available GitHub Release and current OC profile
+  vmg8825-upgrade --oc PROFILE   Switch to pre-built profile: stock (1000 MHz), 1250, or 1400
+  vmg8825-upgrade --no-save      Upgrade without preserving /etc/config (clean reset)
+
+Environment overrides:
+  VMG8825_REPO=owner/repo        Override GitHub repository (default: 4d000/openwrt-zyxel-vmg8825-b50b)
+EOF
+}
 
 # Auto-detect currently installed overclock profile from Device Tree (big-endian u32)
 detect_oc_profile() {
 	dt_prop="/proc/device-tree/axi@80000000/armpll@20000/brcm,arm-target-mhz"
 	if [ -r "$dt_prop" ]; then
-		mhz=$(hexdump -v -e '4/1 "%u "' "$dt_prop" 2>/dev/null | awk '{print $1*16777216 + $2*65536 + $3*256 + $4}')
+		mhz=$(hexdump -v -e '4/1 "%u "' "$dt_prop" 2>/dev/null | awk 'NF>=4 {print $1*16777216 + $2*65536 + $3*256 + $4; exit}')
 		case "$mhz" in
-			1250|1400) echo "$mhz"; return 0 ;;
+			''|*[!0-9]*) ;;
+			*)
+				if [ "$mhz" -gt 1000 ]; then
+					echo "$mhz"
+					return 0
+				fi
+				;;
 		esac
 	fi
 	echo "stock"
@@ -39,6 +48,7 @@ PKG_LIST="/etc/vmg8825-user-packages.list"
 TMP_DIR="/tmp/vmg8825-upgrade"
 CHECK_ONLY=0
 NO_SAVE=0
+OC_EXPLICIT=0
 CUR_OC=$(detect_oc_profile)
 OC_PROFILE="$CUR_OC"
 
@@ -49,22 +59,13 @@ while [ $# -gt 0 ]; do
 		--oc)
 			[ $# -ge 2 ] || { echo "Missing argument for --oc (stock, 1250, 1400)" >&2; exit 1; }
 			case "$2" in
-				stock|1250|1400) OC_PROFILE="$2" ;;
+				stock|1250|1400) OC_PROFILE="$2"; OC_EXPLICIT=1 ;;
 				*) echo "Unknown --oc profile '$2' (valid pre-built profiles: stock, 1250, 1400)" >&2; exit 1 ;;
 			esac
 			shift 2
 			;;
 		-h|--help)
-			cat <<'EOF'
-Usage:
-  vmg8825-upgrade                Download, verify SHA-256, and flash latest release (keeps config & OC profile)
-  vmg8825-upgrade --check        Check latest available GitHub Release and current OC profile
-  vmg8825-upgrade --oc PROFILE   Switch to pre-built profile: stock (1000 MHz), 1250, or 1400
-  vmg8825-upgrade --no-save      Upgrade without preserving /etc/config (clean reset)
-
-Environment overrides:
-  VMG8825_REPO=owner/repo        Override GitHub repository (default: 4d000/openwrt-zyxel-vmg8825-b50b)
-EOF
+			usage
 			exit 0
 			;;
 		*)
@@ -74,11 +75,33 @@ EOF
 	esac
 done
 
-if [ "$OC_PROFILE" = "stock" ]; then
-	IMG_NAME="${BOARD_PREFIX}-squashfs.bin"
-else
-	IMG_NAME="${BOARD_PREFIX}-oc${OC_PROFILE}-squashfs.bin"
-fi
+BOARD=$(cat /tmp/sysinfo/board_name 2>/dev/null || true)
+case "$BOARD" in
+	zyxel,vmg8825-b50b) BOARD_PREFIX="openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b" ;;
+	zyxel,vmg8828-b50b) BOARD_PREFIX="openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b" ;;
+	*)
+		echo "vmg8825-upgrade: unsupported board '${BOARD:-unknown}'." >&2
+		exit 1
+		;;
+esac
+
+case "$OC_PROFILE" in
+	stock)
+		IMG_NAME="${BOARD_PREFIX}-squashfs.bin"
+		;;
+	1250|1400)
+		IMG_NAME="${BOARD_PREFIX}-oc${OC_PROFILE}-squashfs.bin"
+		;;
+	*)
+		if [ "$CHECK_ONLY" = "1" ] && [ "$OC_EXPLICIT" = "0" ]; then
+			IMG_NAME=""
+		else
+			echo "ERROR: Current custom OC profile (${CUR_OC} MHz) has no pre-built GitHub release asset." >&2
+			echo "       Specify a target profile explicitly: --oc stock, --oc 1250, or --oc 1400" >&2
+			exit 1
+		fi
+		;;
+esac
 
 cleanup() {
 	rm -rf "$TMP_DIR"
@@ -105,7 +128,11 @@ if [ -z "$TAG" ]; then
 fi
 
 echo "  Latest release tag : $TAG"
-echo "  Clock profile      : current=${CUR_OC}, target=${OC_PROFILE} (${IMG_NAME})"
+if [ -n "$IMG_NAME" ]; then
+	echo "  Clock profile      : current=${CUR_OC}, target=${OC_PROFILE} (${IMG_NAME})"
+else
+	echo "  Clock profile      : current=${CUR_OC} (custom local build), target=<pass --oc stock|1250|1400>"
+fi
 if [ -f /etc/openwrt_release ]; then
 	. /etc/openwrt_release
 	echo "  Installed release  : ${DISTRIB_DESCRIPTION:-unknown} (${DISTRIB_REVISION:-unknown})"
@@ -122,9 +149,37 @@ if [ -z "$SHA_URL" ] || [ -z "$IMG_URL" ]; then
 	exit 1
 fi
 
+# Verify /tmp has enough free space for download + sysupgrade working copy + extracted rootfs
+IMG_SIZE=$(jsonfilter -i "$TMP_DIR/release.json" -e "@.assets[@.name='${IMG_NAME}'].size" 2>/dev/null | head -n 1)
+REQ_KB=49152
+case "$IMG_SIZE" in
+	''|*[!0-9]*) ;;
+	*)
+		calc_kb=$(((IMG_SIZE * 3) / 1024 + 8192))
+		[ "$calc_kb" -gt "$REQ_KB" ] && REQ_KB="$calc_kb"
+		;;
+esac
+AVAIL_KB=$(df -k /tmp 2>/dev/null | awk 'NR>1 {a=$(NF-2)} END {print a}')
+case "$AVAIL_KB" in
+	''|*[!0-9]*) ;;
+	*)
+		if [ "$AVAIL_KB" -lt "$REQ_KB" ]; then
+			echo "ERROR: Insufficient free space in /tmp ($((AVAIL_KB / 1024)) MiB available, need at least $((REQ_KB / 1024)) MiB)." >&2
+			echo "       Free space in /tmp and retry." >&2
+			exit 1
+		fi
+		;;
+esac
+
 echo "[2/4] Downloading sha256sums and ${IMG_NAME} ..."
-uclient-fetch --header="Accept: application/octet-stream" -O "$TMP_DIR/sha256sums" "$SHA_URL"
-uclient-fetch --header="Accept: application/octet-stream" -O "$TMP_DIR/${IMG_NAME}" "$IMG_URL"
+if ! uclient-fetch --header="Accept: application/octet-stream" -O "$TMP_DIR/sha256sums" "$SHA_URL"; then
+	echo "ERROR: Failed to download sha256sums from release ${TAG}." >&2
+	exit 1
+fi
+if ! uclient-fetch --header="Accept: application/octet-stream" -O "$TMP_DIR/${IMG_NAME}" "$IMG_URL"; then
+	echo "ERROR: Failed to download ${IMG_NAME} from release ${TAG}." >&2
+	exit 1
+fi
 
 echo "[3/4] Verifying SHA-256 checksum ..."
 EXPECTED=$(awk -v img="$IMG_NAME" '$2 == img || $2 == ("*" img) {print $1; exit}' "$TMP_DIR/sha256sums")
@@ -161,21 +216,30 @@ if [ "$NO_SAVE" = "0" ] && [ -f /etc/apk/world ] && [ -f /rom/etc/apk/world ]; t
 				print p
 			}
 		}
-	' > "${PKG_LIST}.tmp" 2>/dev/null || true
-	if [ -s "${PKG_LIST}.tmp" ]; then
-		mv -f "${PKG_LIST}.tmp" "$PKG_LIST"
-		grep -qxF "$PKG_LIST" /etc/sysupgrade.conf 2>/dev/null || printf '%s\n' "$PKG_LIST" >> /etc/sysupgrade.conf
-		echo ""
-		echo "NOTE: Like all OpenWrt sysupgrades, extra packages installed via apk will be"
-		echo "      cleared and must be reinstalled after reboot (your /etc/config/* files"
-		echo "      and paths in /etc/sysupgrade.conf are preserved)."
-		echo "      Saved your extra package list to: $PKG_LIST"
-		echo "      After reboot, reinstall them with:"
-		echo "        apk update && xargs apk add < $PKG_LIST"
-		echo ""
-		sleep 3
+	' > "$TMP_DIR/user-packages.list" 2>/dev/null || true
+	if [ -s "$TMP_DIR/user-packages.list" ]; then
+		if cp "$TMP_DIR/user-packages.list" "${PKG_LIST}.tmp" 2>/dev/null && mv -f "${PKG_LIST}.tmp" "$PKG_LIST" 2>/dev/null; then
+			if ! grep -qxF "$PKG_LIST" /etc/sysupgrade.conf 2>/dev/null; then
+				if [ -s /etc/sysupgrade.conf ] && [ -n "$(tail -c 1 /etc/sysupgrade.conf 2>/dev/null)" ]; then
+					printf '\n' >> /etc/sysupgrade.conf 2>/dev/null || true
+				fi
+				printf '%s\n' "$PKG_LIST" >> /etc/sysupgrade.conf 2>/dev/null || true
+			fi
+			echo ""
+			echo "NOTE: Like all OpenWrt sysupgrades, extra packages installed via apk will be"
+			echo "      cleared and must be reinstalled after reboot (your /etc/config/* files"
+			echo "      and paths in /etc/sysupgrade.conf are preserved)."
+			echo "      Saved your extra package list to: $PKG_LIST"
+			echo "      After reboot, reinstall them with:"
+			echo "        apk update && xargs apk add < $PKG_LIST"
+			echo ""
+			sleep 3
+		else
+			rm -f "${PKG_LIST}.tmp"
+			echo "WARNING: Could not write $PKG_LIST (overlay full or read-only); continuing upgrade." >&2
+		fi
 	else
-		rm -f "${PKG_LIST}.tmp" "$PKG_LIST"
+		rm -f "$PKG_LIST"
 	fi
 fi
 

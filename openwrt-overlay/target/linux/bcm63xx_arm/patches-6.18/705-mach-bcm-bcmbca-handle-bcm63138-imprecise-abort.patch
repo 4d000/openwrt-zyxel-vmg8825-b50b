@@ -22,7 +22,7 @@ diff --git a/arch/arm/mach-bcm/Makefile b/arch/arm/mach-bcm/Makefile
 diff --git a/arch/arm/mach-bcm/board_bcmbca.c b/arch/arm/mach-bcm/board_bcmbca.c
 --- a/arch/arm/mach-bcm/board_bcmbca.c
 +++ b/arch/arm/mach-bcm/board_bcmbca.c
-@@ -3,6 +3,54 @@
+@@ -3,6 +3,55 @@
  
  #include <asm/mach/arch.h>
  #include <asm/mach/map.h>
@@ -53,7 +53,8 @@ diff --git a/arch/arm/mach-bcm/board_bcmbca.c b/arch/arm/mach-bcm/board_bcmbca.c
 +{
 +	void __iomem *gpio_mux;
 +
-+	if (!of_machine_is_compatible("zyxel,vmg8825-b50b"))
++	if (!of_machine_is_compatible("zyxel,vmg8825-b50b") &&
++	    !of_machine_is_compatible("zyxel,vmg8828-b50b"))
 +		return 0;
 +
 +	/*
@@ -77,7 +78,7 @@ diff --git a/arch/arm/mach-bcm/board_bcmbca.c b/arch/arm/mach-bcm/board_bcmbca.c
  
  /* This is needed for LL-debug/earlyprintk/debug-macro.S */
  static struct map_desc bcmbca_io_desc[] __initdata = {
-@@ -21,11 +69,13 @@
+@@ -21,11 +70,13 @@
  
  static const char * const bcmbca_dt_compat[] = {
  	/* TODO: Add other BCMBCA SoCs here to get debug UART support */

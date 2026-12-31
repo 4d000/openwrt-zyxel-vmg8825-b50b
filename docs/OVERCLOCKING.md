@@ -18,7 +18,7 @@ Because this port already offloads LAN/WAN NAT routing to the **4-core Broadcom 
 
 ## 2. Available Profiles
 
-All profiles scale the ARM PLL (`0x80020C00`, `PDIV=2, MDIV=2, ref=50 MHz`) cleanly at early boot **before** Linux initializes `arm_global_timer` and `sched_clock`, resulting in **zero wall-clock drift**.
+All profiles scale the ARM PLL (`0x80020C00`, `PDIV=2, MDIV=2, ref=50 MHz`) cleanly at early boot, while the 50 MHz `periph_clk` clocksource (`bcm63138_periph_timer`) and dynamic `cpufreq` driver (`ondemand` default) keep wall-clock drift at **0.00%** and automatically step down to 50% / 67% clock when idle (e.g., `500/667/1000 MHz` stock, `625/833/1250 MHz` OC1250, `700/933/1400 MHz` OC1400 — see [docs/HARDWARE_AND_KERNEL_FEATURES.md](HARDWARE_AND_KERNEL_FEATURES.md#4-dynamic-cpufreq--50-mhz-peripheral-clocksource-716--717)).
 
 | Profile | CPU Clock | AXI / L2 Cache | APB Bus | Core Rail (`1VD`) | Notes |
 | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -101,10 +101,11 @@ Flash the resulting `openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin
 
 ### Step 3: Verify After Boot
 ```sh
-dmesg | grep -E "bcm63138-armpll|sched_clock|BogoMIPS"
-cat /sys/kernel/debug/clk/clk_summary
+dmesg | grep -E "bcm63138-armpll|bcm63138-cpufreq|bcm63138_periph"
+cat /sys/devices/system/cpu/cpufreq/policy0/scaling_available_frequencies
+cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq
 ```
-You should see `armpll` at `1250000000` or `1400000000`, `axi_clk` at `625000000` or `700000000`, and `2500.00` or `2800.00 BogoMIPS`.
+You should see `scaling_available_frequencies` report `625000 833333 1250000` (OC1250) or `700000 933333 1400000` (OC1400) in kHz. *(Because dynamic `cpufreq` defaults to `ondemand`, `scaling_cur_freq` / `clk_summary` naturally sits at 50% clock when idle and boosts to 100% under load.)*
 
 ---
 

@@ -20,7 +20,7 @@ Mainline **OpenWrt (Linux 6.18)** port for the **Zyxel VMG8825-B50B** (AC2200) a
 - **[Packages (`apk` Feeds) & Firmware Updates Guide](docs/PACKAGES_AND_UPDATES.md)** — How the pre-configured GitHub Pages `kmod-*` kernel module feed works, installing packages via `apk`, updating firmware with `vmg8825-upgrade`, and configuring GitHub Actions without wasting quota.
 - **[Optimization & Use Cases Guide](docs/OPTIMIZATION_AND_USE_CASES.md)** — Optional 2020 OEM Wi-Fi firmware boost, WireGuard / OpenVPN DCO VPN gateway, AdGuard Home, 5-port 802.1Q/QinQ/PPPoE hardware offload, and USB 3.0 NAS.
 - **[CPU Overclocking Guide](docs/OVERCLOCKING.md)** — Optional zero-drift boot-time overclocking (`1000` → `1250` / `1400 MHz`), pre-compiled OC release images, `vmg8825-upgrade --oc`, benchmarks, and Reset-button safe-boot recovery.
-- **[Hardware & Kernel Features Guide](docs/HARDWARE_AND_KERNEL_FEATURES.md)** — Live PVTMON `hwmon` thermal/voltage sensors, 50 MHz peripheral clocksource + dynamic `cpufreq` scaling, `vmg8825-leds` presets/thermal alert, and LuCI `collectd` graphs.
+- **[Hardware & Kernel Features Guide](docs/HARDWARE_AND_KERNEL_FEATURES.md)** — Live PVTMON `hwmon` thermal/voltage sensors, 50 MHz peripheral clocksource + dynamic `cpufreq` scaling, `vmg8825-leds` presets/thermal alert, and LuCI Statistics (`collectd`) graphs.
 - **[Hardware Reference & Tinkering Guide](docs/TINKERING_AND_HARDWARE.md)** — Exact 512 MiB NAND MTD layout, CFE serial console cheatsheet, PCIe/DSA/SFP/GPIO map, and live diagnostics (`vmg8825-diag`, `vmg8825_mrd_info.py`).
 - **[Contributing & Porting Guide](docs/CONTRIBUTING_AND_PORTING.md)** — Local builds (`./build.sh`), open roadmap (SFP SerDes, upstreaming to `openwrt/openwrt`), and porting sibling `BCM63138` routers.
 
@@ -43,7 +43,7 @@ WindTre marketed multiple Zyxel models in nearly identical white housings under 
 
 | Component | Details |
 | :--- | :--- |
-| **SoC** | Broadcom BCM63138 (Dual-Core ARM Cortex-A9 @ 1.0 GHz, PL310 L2 cache enabled) |
+| **SoC** | Broadcom BCM63138 (Dual-Core ARM Cortex-A9 @ 1.0 GHz, PL310 L2 cache, dynamic `cpufreq`, optional OC up to 1.4 GHz) |
 | **Network Accelerator** | Broadcom RDP / 4-Core Runner (`bcm63138_rdp` + Linux `nf_flow_table` Hardware Offload) |
 | **RAM** | 512 MiB DDR3 |
 | **Flash** | 512 MiB SLC NAND (Dual-bank layout: ~188 MiB per bank, **142 MiB writable UBIFS `/overlay`**) |
@@ -70,7 +70,7 @@ WindTre marketed multiple Zyxel models in nearly identical white housings under 
 | **WireGuard VPN** | Working | **260.8 Mbps** real TCP throughput (4× faster than stock OpenVPN) |
 | **OpenVPN 2.7 DCO (Kernel Offload)** | Working | **208.8 Mbps** real TCP throughput |
 | **USB 3.0 (Storage / UAS / Extroot)** | Working | Full xHCI USB 3.0 + `kmod-usb-storage-uas` |
-| **LEDs & Buttons** | Working | Per-port LAN/WAN/Internet/Wi-Fi LEDs + Reset button |
+| **LEDs, Buttons & Sensors** | Working | Per-port LAN/WAN/Internet/Wi-Fi LEDs + `vmg8825-leds` presets, Reset button (incl. OC safe-boot), PVTMON `hwmon` die temp/voltage, and dynamic `cpufreq` |
 | **LuCI Web Interface (HTTPS)** | Working | Pre-installed on `https://192.168.1.1` with OpenSSL TLS |
 | **WPA3-SAE (AP Mode)** | Not supported | Hardware/firmware limitation of BCM43664/BCM43602 FullMAC (even stock V5.17 lacks AP SAE). Use **WPA2-PSK (CCMP) + 802.11w PMF**. |
 | **xDSL / VDSL2 Modem** | Not supported | Proprietary Broadcom closed-source xDSL PHY/firmware (unsupported across all mainline OpenWrt Broadcom targets). |

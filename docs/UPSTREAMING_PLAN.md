@@ -33,7 +33,7 @@ This document maps the changes in this repository into clean, reviewable, indepe
 ### 3. Downstream-Only Files to Exclude from Upstream PR 5
 The following files exist for standalone community releases and self-hosted `apk` feeds and should **not** be included in an upstream OpenWrt target PR:
 - `base-files/etc/apk/keys/vmg8825-kmod.pem` and `base-files/etc/uci-defaults/98_vmg8825_apk_feeds` (self-hosted GitHub Pages kmod feed).
-- `base-files/usr/bin/vmg8825-upgrade`, `vmg8825-diag`, `vmg8825-extract-wifi-fw` (community release helpers; keep in this repo or package separately).
+- `base-files/usr/bin/vmg8825-upgrade`, `vmg8825-diag`, `vmg8825-extract-wifi-fw`, `vmg8825-leds` (community release helpers; keep in this repo or package separately).
 - `base-files/lib/firmware/brcm/brcmfmac*.txt` (evaluate whether upstream prefers `firmware-utils` / `brcmfmac-nvram-*` or keeping calibration files in `base-files` only if legally redistributable).
 - `vmg8825-b50b.diffconfig` / `vmg8828-b50b.diffconfig` (local build configs).
 

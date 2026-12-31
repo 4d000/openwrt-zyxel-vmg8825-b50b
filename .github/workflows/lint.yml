@@ -27,6 +27,9 @@ jobs:
             openwrt-overlay/scripts/vmg8825_factory_builder.py \
             tests/test_scripts.py
 
+      - name: Check C helper syntax
+        run: gcc -fsyntax-only -Wall -Wextra scripts/bcm63138_oc.c
+
       - name: Check shell script syntax
         run: |
           bash -n build.sh scripts/vmg8825_ssh_backup_and_install.sh

@@ -134,21 +134,46 @@ find_thermal_input() {
 	return 1
 }
 
+is_int() {
+	case "$1" in
+		''|'-') return 1 ;;
+		-*)
+			case "${1#-}" in
+				''|*[!0-9]*) return 1 ;;
+				*) return 0 ;;
+			esac
+			;;
+		*[!0-9]*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+
+format_temp_mc() {
+	mc="$1"
+	sign=""
+	if [ "$mc" -lt 0 ]; then
+		sign="-"
+		mc=$((-mc))
+	fi
+	printf '%s%d.%d' "$sign" "$((mc / 1000))" "$(((mc % 1000) / 100))"
+}
+
 cmd_status() {
 	board=$(get_board)
 	echo "Board: ${board}"
 	temp_file=$(find_thermal_input 2>/dev/null || true)
 	if [ -n "$temp_file" ]; then
 		temp_mc=$(cat "$temp_file" 2>/dev/null || true)
-		case "$temp_mc" in
-			''|*[!0-9-]*) ;;
-			*)
-				temp_c=$((temp_mc / 1000))
-				temp_dec=$(((temp_mc % 1000) / 100))
-				[ "$temp_dec" -lt 0 ] && temp_dec=$((-temp_dec))
-				echo "SoC Temp: ${temp_c}.${temp_dec} C (${temp_file})"
-				;;
-		esac
+		if is_int "$temp_mc"; then
+			echo "SoC Temp: $(format_temp_mc "$temp_mc") C (${temp_file})"
+		fi
+		volt_file="${temp_file%/*}/in0_input"
+		if [ -r "$volt_file" ]; then
+			volt_mv=$(cat "$volt_file" 2>/dev/null || true)
+			if is_int "$volt_mv"; then
+				echo "Core Volt: ${volt_mv} mV (${volt_file})"
+			fi
+		fi
 	fi
 
 	echo ""
@@ -236,10 +261,10 @@ cmd_preset_wireguard() {
 	fi
 
 	set_trigger "$led" "netdev" || return 1
-	printf '%s\n' "$iface" > "${LED_DIR}/${led}/device_name"
-	printf '1\n' > "${LED_DIR}/${led}/link"
-	printf '1\n' > "${LED_DIR}/${led}/tx"
-	printf '1\n' > "${LED_DIR}/${led}/rx"
+	printf '%s\n' "$iface" > "${LED_DIR}/${led}/device_name" || return 1
+	printf '1\n' > "${LED_DIR}/${led}/link" || return 1
+	printf '1\n' > "${LED_DIR}/${led}/tx" || return 1
+	printf '1\n' > "${LED_DIR}/${led}/rx" || return 1
 
 	if [ ! -d "/sys/class/net/${iface}" ]; then
 		echo "Note: interface '${iface}' is not up yet; LED will activate once '${iface}' appears." >&2
@@ -266,6 +291,9 @@ cmd_preset_usb() {
 				}
 				;;
 		esac
+	elif ! led_exists "$led"; then
+		echo "Error: LED '${led}' not found under ${LED_DIR}" >&2
+		return 1
 	fi
 
 	if trigger_supported "$led" "usbport"; then
@@ -294,7 +322,7 @@ cmd_preset_usb() {
 	fi
 
 	echo "Error: neither 'usbport', 'disk-activity', nor 'usb-host' trigger is available." >&2
-	echo "Install kmod-ledtrig-usbport (apk add kmod-ledtrig-usbport) and retry." >&2
+	echo "Install kmod-usb-ledtrig-usbport (apk add kmod-usb-ledtrig-usbport) and retry." >&2
 	return 1
 }
 
@@ -315,12 +343,10 @@ cmd_thermal_check() {
 	}
 
 	temp_mc=$(cat "$temp_file" 2>/dev/null || true)
-	case "$temp_mc" in
-		''|*[!0-9-]*)
-			echo "Error: invalid temperature reading '${temp_mc}' from ${temp_file}" >&2
-			return 1
-			;;
-	esac
+	if ! is_int "$temp_mc"; then
+		echo "Error: invalid temperature reading '${temp_mc}' from ${temp_file}" >&2
+		return 1
+	fi
 
 	if [ -z "$led" ]; then
 		led=$(pick_led "red:wan-online" "red:fault" "amber:dsl" "amber:phone") || {
@@ -333,23 +359,23 @@ cmd_thermal_check() {
 	fi
 
 	warn_mc=$((warn_c * 1000))
-	temp_c=$((temp_mc / 1000))
-	temp_dec=$(((temp_mc % 1000) / 100))
-	[ "$temp_dec" -lt 0 ] && temp_dec=$((-temp_dec))
+	temp_fmt=$(format_temp_mc "$temp_mc")
 
 	if [ "$temp_mc" -ge "$warn_mc" ]; then
 		if trigger_supported "$led" "timer"; then
-			set_trigger "$led" "timer" || return 1
-			[ -w "${LED_DIR}/${led}/delay_on" ] && printf '200\n' > "${LED_DIR}/${led}/delay_on"
-			[ -w "${LED_DIR}/${led}/delay_off" ] && printf '200\n' > "${LED_DIR}/${led}/delay_off"
+			if [ "$(current_trigger "$led")" != "timer" ]; then
+				set_trigger "$led" "timer" || return 1
+			fi
+			[ -w "${LED_DIR}/${led}/delay_on" ] && printf '200\n' > "${LED_DIR}/${led}/delay_on" 2>/dev/null || true
+			[ -w "${LED_DIR}/${led}/delay_off" ] && printf '200\n' > "${LED_DIR}/${led}/delay_off" 2>/dev/null || true
 		else
 			set_trigger "$led" "none" 2>/dev/null || true
 			printf '1\n' > "${LED_DIR}/${led}/brightness" 2>/dev/null || true
 		fi
-		echo "ALERT: SoC temp ${temp_c}.${temp_dec} C >= ${warn_c} C — blinking '${led}'."
+		echo "ALERT: SoC temp ${temp_fmt} C >= ${warn_c} C — blinking '${led}'."
 	else
 		set_led_off "$led"
-		echo "OK: SoC temp ${temp_c}.${temp_dec} C < ${warn_c} C — '${led}' off."
+		echo "OK: SoC temp ${temp_fmt} C < ${warn_c} C — '${led}' off."
 	fi
 }
 

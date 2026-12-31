@@ -164,6 +164,13 @@ jobs:
           cp scripts/vmg8825_mrd_info.py release-artifacts/
           cp scripts/vmg8828_calibration.py release-artifacts/
 
+          # Stage kmod-* apk feed for GitHub Pages BEFORE the OC DTB loop so
+          # target/linux/install can never alter packages/ or manifest files.
+          cp -a "$OUT/packages/." pages-site/targets/bcm63xx_arm/generic/packages/
+          if [ -f openwrt-src/public-key.pem ]; then
+            cp openwrt-src/public-key.pem pages-site/public-key.pem
+          fi
+
           # Build optional pre-compiled overclock images (oc1250 stock-V, oc1400 @ 1020mV)
           # Only the appended DTB changes; the kernel binary and kmod-* vermagic remain 100% identical.
           DTS_BASE="openwrt-src/target/linux/bcm63xx_arm/files/arch/arm/boot/dts/broadcom"
@@ -196,11 +203,6 @@ jobs:
 
           (cd release-artifacts && sha256sum openwrt-* vmg8825_* vmg8828_* > sha256sums)
 
-          # Stage kmod-* apk feed for GitHub Pages
-          cp -a "$OUT/packages/." pages-site/targets/bcm63xx_arm/generic/packages/
-          if [ -f openwrt-src/public-key.pem ]; then
-            cp openwrt-src/public-key.pem pages-site/public-key.pem
-          fi
           cat > pages-site/index.html <<'HTML'
           <!doctype html>
           <html><head><meta charset="utf-8"><title>OpenWrt Zyxel VMG8825-B50B &amp; VMG8828-B50B kmod Feed</title></head>
@@ -240,7 +242,9 @@ jobs:
             **100% Legal Distribution:** This release contains **zero proprietary Zyxel/Broadcom blobs** (`cferam` is not included; Wi-Fi uses official `linux-firmware` unless locally extracted).
 
             - **First-time install from stock Zyxel Web GUI:** Download your board's `openwrt-bcm63xx_arm-generic-zyxel_vmg882*-b50b-squashfs.bin` and `vmg8825_factory_builder.py`, then follow [docs/INSTALLATION.md](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/blob/main/docs/INSTALLATION.md) (for VMG8828-B50B, also see `vmg8828_calibration.py`).
-            - **Upgrading an existing OpenWrt VMG8825-B50B / VMG8828-B50B:** Upload your board's `squashfs.bin` in LuCI (*System → Backup / Flash Firmware*) or run `vmg8825-upgrade` via SSH — your device's own `cferam.XXX` is preserved automatically.
+            - **Upgrading an existing OpenWrt VMG8825-B50B / VMG8828-B50B:** Upload your board's `squashfs.bin` in LuCI (*System → Backup / Flash Firmware*) or run `vmg8825-upgrade` via SSH — your device's own `cferam.XXX`, `/etc/config`, and active OC profile are preserved automatically.
+            - **Optional Pre-Built Overclock Images (`-oc1250` / `-oc1400`):** Pre-compiled `oc1250` (1250 MHz, stock voltage, +25%) and `oc1400` (1400 MHz @ 1020 mV AVS, +40%) images are attached for both boards with **identical kernel `vermagic`** (100% `kmod-*` compatible). Switch over SSH with `vmg8825-upgrade --oc 1250`, `--oc 1400`, or `--oc stock`. Hold the physical **Reset** button for ~3 s at power-on for **safe-boot bypass** back to stock 1000 MHz (see [docs/OVERCLOCKING.md](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/blob/main/docs/OVERCLOCKING.md)).
+            - **Hardware Sensors, Dynamic `cpufreq` & Custom LEDs:** Includes native `bcm63138_pvtmon` `hwmon` sensors (SoC die temperature & `1VD` core voltage), 50 MHz peripheral clocksource + dynamic `cpufreq` scaling (`500/667/1000`, `625/833/1250`, or `700/933/1400 MHz` under `ondemand`), and `vmg8825-leds` presets & thermal alert (see [docs/HARDWARE_AND_KERNEL_FEATURES.md](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/blob/main/docs/HARDWARE_AND_KERNEL_FEATURES.md)).
             - **Packages & `kmod-*` feed:** Pre-configured out of the box (see [docs/PACKAGES_AND_UPDATES.md](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/blob/main/docs/PACKAGES_AND_UPDATES.md)).
 
       - name: Upload GitHub Pages artifact (kmod-* apk feed)

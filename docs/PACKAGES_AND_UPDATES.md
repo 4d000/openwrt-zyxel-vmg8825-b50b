@@ -99,13 +99,21 @@ Pre-installed on the router at `/usr/bin/vmg8825-upgrade`:
 # Check if a newer GitHub Release exists (read-only):
 vmg8825-upgrade --check
 
-# Download latest squashfs.bin, verify SHA-256, and flash (keeps /etc/config + SSH keys):
+# Download latest squashfs.bin, verify SHA-256, and flash (keeps /etc/config,
+# SSH keys, cferam.XXX, and your active stock/oc1250/oc1400 profile):
 vmg8825-upgrade
+
+# Switch between pre-built stock and overclocked release images:
+vmg8825-upgrade --oc 1250    # Switch to 1250 MHz (stock voltage, +25%)
+vmg8825-upgrade --oc 1400    # Switch to 1400 MHz (1020 mV AVS, +40%)
+vmg8825-upgrade --oc stock   # Return to stock 1000 MHz
 
 # Clean upgrade (resets settings to defaults):
 vmg8825-upgrade --no-save
 ```
-*(Fork maintainers: run `VMG8825_REPO=youruser/yourrepo vmg8825-upgrade` to pull from your fork.)*
+*(Fork maintainers: run `VMG8825_REPO=youruser/yourrepo vmg8825-upgrade` to pull from your fork. All pre-built `stock`, `oc1250`, and `oc1400` images share the **exact same kernel `vermagic`**, so every `kmod-*` package on the GitHub Pages feed stays 100% compatible — see [docs/OVERCLOCKING.md](OVERCLOCKING.md).)*
+
+> **Note for routers currently on `v2026.11-r12` (or earlier):** `vmg8825-upgrade` in `v2026.11-r12` had a cleanup-trap race during `procd` `sysupgrade` handoff (fixed in later releases). If `vmg8825-upgrade` aborts during handoff when upgrading *from* `v2026.11-r12`, simply flash the new release via **LuCI (Option 2 below)** once — future CLI upgrades will work cleanly.
 
 ### Option 2 — LuCI Web Interface
 1. Download your exact board's image (`openwrt-bcm63xx_arm-generic-zyxel_vmg8825-b50b-squashfs.bin` **or** `openwrt-bcm63xx_arm-generic-zyxel_vmg8828-b50b-squashfs.bin`) from **[Releases](https://github.com/4d000/openwrt-zyxel-vmg8825-b50b/releases)** and verify it against `sha256sums`. *(CLI `vmg8825-upgrade` detects the running board model automatically.)*

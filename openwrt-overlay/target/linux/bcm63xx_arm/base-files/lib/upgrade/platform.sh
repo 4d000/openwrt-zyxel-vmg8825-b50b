@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 4d000
 
-RAMFS_COPY_BIN="bcm4908img dd expr grep head hexdump mtd mv sed sync tr ubidetach wc"
+RAMFS_COPY_BIN="bcm4908img dd expr grep head hexdump mtd mv sed sort sync tail tr ubidetach wc"
 
 PART_NAME=firmware
 BCM63138_FW_FORMAT=
@@ -33,7 +33,7 @@ platform_prepare_bcm4908img() {
 			case "$(cat /tmp/sysinfo/board_name 2>/dev/null):$product" in
 				zyxel,vmg8825-b50b:VMG8825-B50B*|zyxel,vmg8828-b50b:VMG8828-B50B*)
 					BCM63138_FW_FORMAT="zyxel-ras"
-					head -c $((size - 1004)) "$src" > "$dst"
+					head -c $((size - 1004)) "$src" > "$dst" || return 1
 					return 0
 					;;
 			esac
@@ -45,7 +45,7 @@ platform_prepare_bcm4908img() {
 		chip_id=$(get_hex_u32_le "$src" $((size - 12)))
 		if [ "$wfi_ver" = "00005732" ] && [ "$chip_id" = "00063138" ]; then
 			BCM63138_FW_FORMAT="bcm4908img"
-			cp "$src" "$dst"
+			cp "$src" "$dst" || return 1
 			return 0
 		fi
 	fi
@@ -94,7 +94,7 @@ platform_save_existing_cferam() {
 		dir="/tmp/sysupgrade-rescue-$part"
 		rm -rf "$dir"
 		mkdir -p "$dir"
-		if mount -t jffs2 -o ro "mtd:$part" "$dir" 2>/dev/null; then
+		if mount -t jffs2 -o ro "mtd:$part" "$dir" 2>/dev/null || mount -t jffs2 -o ro "$pmtd" "$dir" 2>/dev/null; then
 			src=$(for f in "$dir"/cferam.[0-9][0-9][0-9]; do
 				[ -s "$f" ] && echo "$f"
 			done | sort | tail -n 1)
@@ -220,37 +220,49 @@ platform_do_upgrade_ubi() {
 	local dir="/tmp/sysupgrade-bcm63138"
 	local mtd_bootfs_size img_bootfs_size cferam
 
-	mtd_bootfs_size=$(grep '"bootfs"' /proc/mtd | sed 's/mtd[0-9]*:[ \t]*\([^ \t]*\).*/\1/')
+	mtd_bootfs_size=$(awk -F'[ :]+' '/"bootfs"$/ {print $2; exit}' /proc/mtd)
 	[ -z "$mtd_bootfs_size" ] && return 1
 	mtd_bootfs_size=$((0x$mtd_bootfs_size))
-
-	img_bootfs_size=$(bcm4908img extract -i "$img" -t bootfs | wc -c)
-	if [ "$img_bootfs_size" -gt "$mtd_bootfs_size" ]; then
-		echo "New bootfs ($img_bootfs_size B) exceeds bootfs partition ($mtd_bootfs_size B)." >&2
-		return 1
-	fi
 
 	cferam=$(platform_calc_new_cferam)
 	platform_prepare_bootfs_cferam "$img" "$cferam" || return 1
 
 	rm -rf "$dir"
 	mkdir -p "$dir"
+	bcm4908img extract -i "$img" -t bootfs > "$dir/bootfs" || {
+		echo "Failed to extract JFFS2 bootfs" >&2
+		rm -rf "$dir"
+		return 1
+	}
+	img_bootfs_size=$(wc -c < "$dir/bootfs")
+	if [ "$img_bootfs_size" -le 0 ] || [ "$img_bootfs_size" -gt "$mtd_bootfs_size" ]; then
+		echo "New bootfs ($img_bootfs_size B) invalid or exceeds bootfs partition ($mtd_bootfs_size B)." >&2
+		rm -rf "$dir"
+		return 1
+	fi
+
 	bcm4908img extract -i "$img" -t rootfs > "$dir/root" || {
 		echo "Failed to extract UBI rootfs" >&2
 		rm -rf "$dir"
 		return 1
 	}
+	if [ ! -s "$dir/root" ]; then
+		echo "Extracted UBI rootfs is empty" >&2
+		rm -rf "$dir"
+		return 1
+	fi
 
 	mtd erase bootfs || {
 		echo "Failed to erase bootfs" >&2
 		rm -rf "$dir"
 		return 1
 	}
-	bcm4908img extract -i "$img" -t bootfs | mtd write - bootfs || {
+	mtd write "$dir/bootfs" bootfs || {
 		echo "Failed to write bootfs" >&2
 		rm -rf "$dir"
 		return 1
 	}
+	rm -f "$dir/bootfs"
 
 	nand_do_upgrade "$dir/root"
 }

@@ -8,7 +8,7 @@ Contributions, bug reports, hardware testing, and ports for sibling **Broadcom B
 
 ```text
 .
-├── .github/workflows/build-release.yml   # Automated CI build + GitHub Release + Pages kmod feed
+├── .github/workflows/                    # CI release/kmod build, lint & upstream release watcher
 ├── build.sh                              # Reproducible one-command local OpenWrt build script
 ├── docs/                                 # User, tuning, and developer documentation
 ├── patches/upstream/
@@ -46,6 +46,7 @@ cd openwrt-zyxel-vmg8825-b50b
 
 ### Useful Build Flags
 - `./build.sh --device vmg8828-b50b` — Build for the sibling Zyxel VMG8828-B50B instead of the default `vmg8825-b50b`.
+- `./build.sh --oc <1200|1250|1350|1400>` — Build with an optional boot-time CPU overclock profile (default: stock `1000 MHz`; see [docs/OVERCLOCKING.md](OVERCLOCKING.md)).
 - `./build.sh --jobs 8` — Control parallel compilation threads.
 - `./build.sh --all-kmods` — Also compile all `kmod-*` packages (`CONFIG_ALL_KMODS=y`).
 - `./build.sh --cferam /path/to/your/cferam.bin` — Optionally supply your **own** local `cferam` during a private local build to also emit a `.ras.bin` directly in `openwrt-src/bin/targets/bcm63xx_arm/generic/` (never commit `cferam` to Git!).
@@ -67,7 +68,7 @@ This repository pins upstream OpenWrt to a tested commit (`OPENWRT_COMMIT` in `b
 ### Major Kernel Jumps (e.g., Linux `6.18` → `6.20` / `7.x`)
 A major kernel bump requires a short manual rebase:
 1. Update `KERNEL_PATCHVER` in `openwrt-overlay/target/linux/bcm63xx_arm/Makefile` and rename `config-6.18` + `patches-6.18/` to match the new kernel version.
-2. Refresh any conflicting patches in `patches-6.x/` (`700`–`713`) and `package/kernel/mac80211/patches/brcm/` (`872`–`878`).
+2. Refresh any conflicting patches in `patches-6.x/` (`700`–`717`) and `package/kernel/mac80211/patches/brcm/` (`872`–`878`).
 3. Update `bcm63138_conduit.c` / `bcm63138_flow_offload.c` if upstream Linux changed `net_device` or `nf_flow_table` APIs.
 4. Test-boot `initramfs.bin` via CFE TFTP (or flash onto the inactive bank) before publishing a new release.
 
@@ -81,7 +82,7 @@ A major kernel bump requires a short manual rebase:
 - **Who can help:** Anyone with an SFP transceiver (copper 1000BASE-T or fiber 1000BASE-X / GPON stick), serial UART access, and Broadcom `bcm_sf2` / SerDes familiarity.
 
 ### 2. Cleaning Up & Upstreaming `bcm63xx_arm` to `openwrt/openwrt`
-- Converting target kernel patches (`700`–`713`) into upstreamable Linux kernel + OpenWrt submissions.
+- Converting target kernel patches (`700`–`717`) into upstreamable Linux kernel + OpenWrt submissions.
 - Evaluating splitting the `bcm63138_rdp` Runner driver or contributing cleaner `nf_flow_table` offload hooks.
 - Rebasing onto upcoming OpenWrt stable release branches (`25.x` / `26.x`).
 

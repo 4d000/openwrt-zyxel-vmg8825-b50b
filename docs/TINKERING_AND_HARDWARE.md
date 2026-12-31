@@ -55,6 +55,9 @@ Inspect any Zyxel `.bin` or OpenWrt image (`vZyToken`, CRC32, Model ID, JFFS2 bo
 python3 scripts/vmg8825_factory_builder.py --inspect firmware.bin
 ```
 
+### D. Custom LED Presets & Thermal Alert (`vmg8825-leds`)
+Pre-installed at `/usr/bin/vmg8825-leds` (also in [`scripts/vmg8825-leds`](../scripts/vmg8825-leds)) — inspect LEDs, bind unused DSL/Phone/SFP LEDs to WireGuard or USB activity, or run a cron thermal alert reading `bcm63138_pvtmon` (see [docs/HARDWARE_AND_KERNEL_FEATURES.md](HARDWARE_AND_KERNEL_FEATURES.md#5-custom-led-indicators-vmg8825-leds)).
+
 ---
 
 ## 3. Hardware Subsystem Map
