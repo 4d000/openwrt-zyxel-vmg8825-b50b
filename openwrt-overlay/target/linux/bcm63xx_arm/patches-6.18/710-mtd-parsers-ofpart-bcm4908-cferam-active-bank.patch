@@ -33,15 +33,21 @@ diff --git a/drivers/mtd/parsers/ofpart_bcm4908.c b/drivers/mtd/parsers/ofpart_b
  #include <linux/of.h>
  #include <linux/mtd/mtd.h>
  #include <linux/slab.h>
-@@ -13,6 +14,7 @@
+@@ -13,6 +14,13 @@
  #include "ofpart_bcm4908.h"
  
  #define BLPARAMS_FW_OFFSET		"NAND_RFS_OFS"
-+#define CFE_BOOTFS_SCAN_LIMIT		0x00800000
++#define CFE_BOOTFS_SCAN_LIMIT		0x01000000
++
++struct cferam_dirent_state {
++	u32 ver;
++	bool seen;
++	bool alive;
++};
  
  static long long bcm4908_partitions_fw_offset(void)
  {
-@@ -47,19 +49,109 @@
+@@ -47,19 +55,131 @@
  	return -ENOENT;
  }
  
@@ -52,7 +58,11 @@ diff --git a/drivers/mtd/parsers/ofpart_bcm4908.c b/drivers/mtd/parsers/ofpart_b
 +		return 0;
 +	if (b < 0)
 +		return 1;
-+	return ((a - b + 1000) % 1000) < 500 && a != b;
++	if (a == 0 && b == 999)
++		return 1;
++	if (a == 999 && b == 0)
++		return 0;
++	return a > b;
 +}
 +
 +static int bcm4908_scan_cferam_seq(struct mtd_info *mtd, u64 part_off, u64 part_size)
@@ -60,8 +70,14 @@ diff --git a/drivers/mtd/parsers/ofpart_bcm4908.c b/drivers/mtd/parsers/ofpart_b
 +	u64 scan_end = part_off + min_t(u64, part_size, CFE_BOOTFS_SCAN_LIMIT);
 +	u64 eb_off, off;
 +	u32 esize = mtd->erasesize ?: 0x20000;
++	struct cferam_dirent_state *state;
 +	int best = -1;
++	int seq;
 +	u8 buf[sizeof(struct jffs2_raw_dirent) + 12];
++
++	state = kcalloc(1000, sizeof(*state), GFP_KERNEL);
++	if (!state)
++		return -1;
 +
 +	for (eb_off = part_off; eb_off < scan_end; eb_off += esize) {
 +		if (mtd_block_isbad(mtd, eb_off) > 0)
@@ -90,24 +106,36 @@ diff --git a/drivers/mtd/parsers/ofpart_bcm4908.c b/drivers/mtd/parsers/ofpart_b
 +			nodetype = le16_to_cpu(d->nodetype.v16);
 +			if (nodetype == JFFS2_NODETYPE_DIRENT &&
 +			    le32_to_cpu(d->pino.v32) == 1 &&
-+			    le32_to_cpu(d->ino.v32) != 0 &&
 +			    d->nsize == 10 &&
 +			    retlen >= sizeof(struct jffs2_raw_dirent) + 10 &&
 +			    !memcmp(d->name, "cferam.", 7) &&
 +			    d->name[7] >= '0' && d->name[7] <= '9' &&
 +			    d->name[8] >= '0' && d->name[8] <= '9' &&
 +			    d->name[9] >= '0' && d->name[9] <= '9') {
-+				int seq = (d->name[7] - '0') * 100 +
-+					  (d->name[8] - '0') * 10 +
-+					  (d->name[9] - '0');
-+				if (bcm4908_cferam_newer(seq, best))
-+					best = seq;
++				u32 ver = le32_to_cpu(d->version.v32);
++				u32 ino = le32_to_cpu(d->ino.v32);
++
++				seq = (d->name[7] - '0') * 100 +
++				      (d->name[8] - '0') * 10 +
++				      (d->name[9] - '0');
++				if (!state[seq].seen || ver >= state[seq].ver) {
++					state[seq].seen = true;
++					state[seq].ver = ver;
++					state[seq].alive = (ino != 0);
++				}
 +			}
 +
 +			off += ALIGN(totlen, 4);
 +		}
 +	}
 +
++	for (seq = 0; seq < 1000; seq++) {
++		if (state[seq].seen && state[seq].alive &&
++		    bcm4908_cferam_newer(seq, best))
++			best = seq;
++	}
++
++	kfree(state);
 +	return best;
 +}
 +

@@ -112,7 +112,8 @@ magic=$(dd if="$mtd_node" bs=1 count=2 2>/dev/null | hexdump -v -e '1/2 "%04x"' 
 	exit 1
 }
 echo "[1/3] Mounting mtd:firmware_backup read-only..."
-if ! mount -t jffs2 -o ro "mtd:firmware_backup" "$MNT" 2>/dev/null; then
+if ! mount -t jffs2 -o ro "mtd:firmware_backup" "$MNT" 2>/dev/null && \
+   ! mount -t jffs2 -o ro "/dev/mtdblock${mtd_dev#mtd}" "$MNT" 2>/dev/null; then
 	echo "ERROR: Could not mount mtd:firmware_backup as JFFS2." >&2
 	echo "If firmware_backup does not contain stock Zyxel V5.13 OEM firmware, extract" >&2
 	echo "the blobs on your PC using: vmg8825_factory_builder.py --oem V513.bin --extract-wifi-fw ./fw" >&2
