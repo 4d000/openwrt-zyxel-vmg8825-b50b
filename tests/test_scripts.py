@@ -679,6 +679,18 @@ class TestShellScripts(unittest.TestCase):
             self.assertEqual(st2["active_bank"], 2)
             self.assertEqual(st2["active_cferam"], "cferam.000")
 
+            # 4. Partial hwnat output (missing active_flows:) preserves added & hw_errors
+            partial_hwnat = td / "partial_hwnat"
+            partial_hwnat.write_text("added: 42  hw_errors: 0\n", encoding="utf-8")
+            env_partial = dict(env_fallback)
+            env_partial["VMG8825_HWNAT_FILE"] = str(partial_hwnat)
+            r = subprocess.run([str(rpcd_script), "call", "status"], input="{}", env=env_partial, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            st3 = json.loads(r.stdout)
+            self.assertIsNone(st3["hwnat_active"])
+            self.assertEqual(st3["hwnat_added"], 42)
+            self.assertEqual(st3["hwnat_errors"], 0)
+
     def test_vmg8825_bootbank_cli_wrap_and_safety(self):
         script = REPO_ROOT / "scripts/vmg8825-bootbank"
         mirror = REPO_ROOT / "openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-bootbank"
@@ -729,13 +741,15 @@ class TestShellScripts(unittest.TestCase):
             self.assertIn("OS        : Zyxel OEM", r.stdout)
             self.assertIn("cferam    : cferam.006", r.stdout)
 
-            # 3. switch --dry-run computes cferam.022 and does not modify backup dir
+            # 3. switch --dry-run computes cferam.005 for active bootfs and does not modify either dir
             r = subprocess.run([str(script), "switch", "--dry-run"], env=env, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("cferam.006) -> cferam.022", r.stdout)
+            self.assertIn("cferam.021) -> cferam.005", r.stdout)
             self.assertIn("[dry-run]", r.stdout)
+            self.assertIn("firmware_backup untouched", r.stdout)
+            self.assertTrue((act / "cferam.021").exists())
             self.assertTrue((bak / "cferam.006").exists())
-            self.assertFalse((bak / "cferam.022").exists())
+            self.assertFalse((act / "cferam.005").exists())
 
             # 4. non-interactive switch without --yes refuses safely
             r = subprocess.run(
@@ -747,33 +761,38 @@ class TestShellScripts(unittest.TestCase):
             )
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("--yes", r.stderr)
+            self.assertTrue((act / "cferam.021").exists())
             self.assertTrue((bak / "cferam.006").exists())
 
-            # 5. wrap-around: active cferam.999 -> target cferam.000
+            # 5. wrap-around: active cferam.001, backup cferam.000 -> active cferam.999
             (act / "cferam.021").unlink()
-            (act / "cferam.999").write_bytes(b"CFE")
+            (act / "cferam.001").write_bytes(b"CFE")
+            (bak / "cferam.006").unlink()
+            (bak / "cferam.000").write_bytes(b"CFE")
             r = subprocess.run([str(script), "switch", "--dry-run"], env=env, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("cferam.006) -> cferam.000", r.stdout)
+            self.assertIn("cferam.001) -> cferam.999", r.stdout)
 
-            # 6. post-wrap: active cferam.000, backup cferam.999 -> target cferam.001
-            (act / "cferam.999").unlink()
+            # 6. pre-wrap: active cferam.000, backup cferam.999 -> active cferam.998
+            (act / "cferam.001").unlink()
             (act / "cferam.000").write_bytes(b"CFE")
-            (bak / "cferam.006").unlink()
+            (bak / "cferam.000").unlink()
             (bak / "cferam.999").write_bytes(b"CFE")
             r = subprocess.run([str(script), "switch", "--dry-run"], env=env, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("cferam.999) -> cferam.001", r.stdout)
+            self.assertIn("cferam.000) -> cferam.998", r.stdout)
 
-            # 7. switch --yes renames in mock backup dir, then second run is a safe no-op
+            # 7. switch --yes lowers ONLY active cferam.000 -> cferam.998 (backup cferam.999 untouched),
+            #    then second run detects backup already wins and is a safe no-op
             r = subprocess.run([str(script), "switch", "--yes"], env=env, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertTrue((bak / "cferam.001").exists())
-            self.assertFalse((bak / "cferam.999").exists())
+            self.assertTrue((act / "cferam.998").exists())
+            self.assertFalse((act / "cferam.000").exists())
+            self.assertTrue((bak / "cferam.999").exists())
 
             r = subprocess.run([str(script), "switch", "--dry-run"], env=env, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("already has winning cferam.001", r.stdout)
+            self.assertIn("already has winning cferam.999", r.stdout)
 
             # 8. refuses to switch if backup bank is missing vmlinux.lz
             (bak / "vmlinux.lz").unlink()

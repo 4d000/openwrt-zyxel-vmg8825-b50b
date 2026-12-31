@@ -271,7 +271,7 @@ Mainline Linux's Broadcom SPU-M crypto driver (`drivers/crypto/bcm/`, `CONFIG_CR
 
 ## 8. Dual-Bank Boot Inspector & Switcher (`vmg8825-bootbank`)
 
-The POSIX `sh` utility [`scripts/vmg8825-bootbank`](../scripts/vmg8825-bootbank) (installed on the router at `/usr/bin/vmg8825-bootbank`) provides read-only inspection of both Broadcom CFE-ROM NAND banks (`vmg8825-bootbank status`) and a wrap-safe bank switcher (`vmg8825-bootbank switch [--dry-run] [--yes]`) that verifies `cferam.XXX` and `vmlinux.lz` before any NAND write. See [docs/TINKERING_AND_HARDWARE.md](TINKERING_AND_HARDWARE.md#e-dual-bank-boot-inspector--switcher-vmg8825-bootbank) for full CLI usage and examples.
+The POSIX `sh` utility [`scripts/vmg8825-bootbank`](../scripts/vmg8825-bootbank) (installed on the router at `/usr/bin/vmg8825-bootbank`) provides read-only inspection of both Broadcom CFE-ROM NAND banks (`vmg8825-bootbank status`) and a wrap-safe bank switcher (`vmg8825-bootbank switch [--dry-run] [--yes]`) that verifies `cferam.XXX` and `vmlinux.lz` on `firmware_backup` read-only and lowers only the isolated active `bootfs` `cferam.XXX` (`bak - 1`, or `999` if `bak == 000`) while leaving `firmware_backup` 100% untouched. See [docs/TINKERING_AND_HARDWARE.md](TINKERING_AND_HARDWARE.md#e-dual-bank-boot-inspector--switcher-vmg8825-bootbank) for full CLI usage and examples.
 
 ---
 

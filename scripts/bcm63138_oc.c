@@ -15,6 +15,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,6 +56,45 @@
 #define PVT_DATA           0x110
 #define PVT_VREF_DATA      0x114
 #define PVT_ASCAN_CFG      0x120
+
+#define THERMAL_ZONE_MODE_PATH "/sys/class/thermal/thermal_zone0/mode"
+
+static int g_tz_paused = 0;
+
+static void restore_thermal_zone(void) {
+    if (!g_tz_paused) return;
+    int tfd = open(THERMAL_ZONE_MODE_PATH, O_WRONLY);
+    if (tfd >= 0) {
+        ssize_t n = write(tfd, "enabled\n", 8);
+        (void)n;
+        close(tfd);
+    }
+    g_tz_paused = 0;
+}
+
+static void pause_thermal_zone(void) {
+    int tfd = open(THERMAL_ZONE_MODE_PATH, O_RDWR);
+    if (tfd < 0) return;
+    char buf[32];
+    ssize_t n = read(tfd, buf, sizeof(buf) - 1);
+    if (n > 0) {
+        buf[n] = '\0';
+        if (strncmp(buf, "enabled", 7) == 0) {
+            if (lseek(tfd, 0, SEEK_SET) == 0 && write(tfd, "disabled\n", 9) == 9) {
+                g_tz_paused = 1;
+                atexit(restore_thermal_zone);
+                /* Wait for any in-flight kernel PVTMON poll (max 10 ms) to finish */
+                usleep(20000);
+            }
+        }
+    }
+    close(tfd);
+}
+
+static void handle_term_sig(int sig) {
+    restore_thermal_zone();
+    _exit(128 + sig);
+}
 
 static inline uint32_t r32(volatile uint8_t *b, uint32_t o) { return *(volatile uint32_t *)(b + o); }
 static inline void w32(volatile uint8_t *b, uint32_t o, uint32_t v) { *(volatile uint32_t *)(b + o) = v; __sync_synchronize(); }
@@ -212,6 +252,11 @@ int main(int argc, char **argv) {
 
     int exit_code = 0;
 
+    signal(SIGINT, handle_term_sig);
+    signal(SIGTERM, handle_term_sig);
+    /* Pause kernel thermal_zone0 polling while /dev/mem accesses PVTMON mux */
+    pause_thermal_zone();
+
     if (argc < 2 || strcmp(argv[1], "status") == 0) {
         print_status(arm, pm);
         goto out;
@@ -305,6 +350,7 @@ int main(int argc, char **argv) {
     exit_code = 1;
 
 out:
+    restore_thermal_zone();
     munmap((void *)arm, ARMCFG_SIZE);
     munmap((void *)pm, PROCMON_SIZE);
     close(fd);

@@ -182,13 +182,16 @@ read_hwnat() {
 				}
 			}
 			END {
-				printf "%s %s %s\n", af, ad, er
+				printf "%s %s %s\n", (af != "" ? af : "-"), (ad != "" ? ad : "-"), (er != "" ? er : "-")
 			}
 		' "$HWNAT_FILE" 2>/dev/null || true)
 		set -- $parsed
 		hwnat_active="${1:-}"
 		hwnat_added="${2:-}"
 		hwnat_errors="${3:-}"
+		[ "$hwnat_active" = "-" ] && hwnat_active=""
+		[ "$hwnat_added" = "-" ] && hwnat_added=""
+		[ "$hwnat_errors" = "-" ] && hwnat_errors=""
 	fi
 }
 

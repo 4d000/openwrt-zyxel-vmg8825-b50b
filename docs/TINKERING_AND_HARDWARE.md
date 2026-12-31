@@ -73,8 +73,8 @@ vmg8825-bootbank switch
 vmg8825-bootbank switch --yes
 ```
 Safety guarantees:
-- `status` and `switch --dry-run` **never write to NAND** (read-only mounts only, cleaned up automatically on exit).
-- Before writing anything, `switch` verifies that the backup bank contains **both** a non-empty `cferam.XXX` and `vmlinux.lz`, and computes the next sequence number using Broadcom CFE-ROM's exact wrap-safe rule (`999 -> 000`, otherwise `active + 1`).
+- `status`, `switch --dry-run`, and `firmware_backup` inspection **never write to NAND** (read-only mounts only, cleaned up automatically on exit).
+- `firmware_backup` (`mtd4`, which holds both JFFS2 and UBI/rootfs) is **never** mounted read-write. Instead, `switch` verifies that `firmware_backup` contains **both** a non-empty `cferam.XXX` and `vmlinux.lz` read-only, then safely lowers ONLY the isolated 9 MiB active `bootfs` `cferam.XXX` sequence number under Broadcom CFE-ROM's exact wrap-safe rule (`999` if backup is `000`, otherwise `bak - 1`) so the untouched backup bank wins next boot.
 
 ---
 
