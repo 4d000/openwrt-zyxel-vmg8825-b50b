@@ -179,10 +179,13 @@ if [ "$NO_SAVE" = "0" ] && [ -f /etc/apk/world ] && [ -f /rom/etc/apk/world ]; t
 	fi
 fi
 
+echo "Validating image with sysupgrade -T ..."
+sysupgrade -T "$TMP_DIR/${IMG_NAME}" || { rm -rf "$TMP_DIR"; exit 1; }
+
 echo "Starting sysupgrade (router will reboot automatically)..."
 trap - EXIT
 if [ "$NO_SAVE" = "1" ]; then
-	sysupgrade -n "$TMP_DIR/${IMG_NAME}" || { rm -rf "$TMP_DIR"; exit 1; }
+	exec sysupgrade -n "$TMP_DIR/${IMG_NAME}"
 else
-	sysupgrade "$TMP_DIR/${IMG_NAME}" || { rm -rf "$TMP_DIR"; exit 1; }
+	exec sysupgrade "$TMP_DIR/${IMG_NAME}"
 fi
