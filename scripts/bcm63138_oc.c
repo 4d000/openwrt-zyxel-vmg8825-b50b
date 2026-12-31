@@ -125,7 +125,7 @@ static int set_policy(volatile uint8_t *arm, uint32_t pol) {
 static int set_freq_mhz(volatile uint8_t *arm, uint32_t mhz) {
     uint32_t a = r32(arm, REG_PLLARMA), c = r32(arm, REG_PLLARMC);
     uint32_t pdiv = (a >> PLLARMA_PDIV_SH) & 0xfU, mdiv = c & 0xffU;
-    if (pdiv != 1 || mdiv != 2 || mhz < 1000 || mhz > 1400) return -1;
+    if (pdiv != 2 || mdiv != 2 || mhz < 1000 || mhz > 1400) return -1;
     uint32_t ndiv = (mhz * pdiv * mdiv + 25) / 50;
     if (ndiv < 80 || ndiv > 112) return -1;
 
