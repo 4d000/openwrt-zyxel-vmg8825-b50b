@@ -51,6 +51,7 @@ struct bcm63138_conduit_priv {
 	struct napi_struct napi;
 	struct hrtimer poll_timer;
 	struct page_pool *page_pool;
+	int irq;
 	bool use_irq;
 	bool irq_seen;
 
@@ -301,6 +302,7 @@ static int bcm63138_conduit_stop(struct net_device *dev)
 	if (priv->use_irq) {
 		rdd_interrupt_mask(0, RUNNER_RX_RING_ID);
 		rdd_interrupt_clear(0, RUNNER_RX_RING_ID);
+		synchronize_irq(priv->irq);
 	}
 	hrtimer_cancel(&priv->poll_timer);
 	napi_disable(&priv->napi);
@@ -664,6 +666,7 @@ static int bcm63138_conduit_probe(struct platform_device *pdev)
 			dev_warn(dev, "IRQ %d request failed (%d), using hrtimer polling\n",
 				 irq, ret);
 		} else {
+			priv->irq = irq;
 			priv->use_irq = true;
 			dev_info(dev, "Using hardware RX IRQ %d (with hrtimer fallback)\n", irq);
 		}
@@ -684,6 +687,7 @@ static int bcm63138_conduit_probe(struct platform_device *pdev)
 err_free_offload:
 	bcm63138_flow_offload_exit(priv->flow_offload);
 err_free_rx:
+	netif_napi_del(&priv->napi);
 	bcm63138_free_rx_skbs(priv);
 err_free_netdev:
 	free_netdev(ndev);
@@ -697,6 +701,7 @@ static void bcm63138_conduit_remove(struct platform_device *pdev)
 
 	unregister_netdev(ndev);
 	bcm63138_flow_offload_exit(priv->flow_offload);
+	netif_napi_del(&priv->napi);
 	bcm63138_free_rx_skbs(priv);
 	free_netdev(ndev);
 }

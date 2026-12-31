@@ -9,6 +9,7 @@ upgrader.
 """
 import argparse
 import os
+import re
 import struct
 import zlib
 
@@ -51,12 +52,18 @@ def build_zyxel_vtoken(
     rootfs_data: bytes = b"",
     zyxel_ext: bool = True,
 ) -> bytes:
+    if endian not in ("little", "big"):
+        raise ValueError(f"Unsupported endian: {endian!r}")
     fmt = "<" if endian == "little" else ">"
     img_crc = bcm_crc32(image_data)
     version = 0x00005732 if endian == "little" else 0x32570000
     chip_val = int(chip, 16)
+    if not (0 <= chip_val <= 0xFFFFFFFF):
+        raise ValueError(f"Chip ID out of 32-bit range: {chip!r}")
     if flashtype not in FLASHTYPE_MAP:
         raise ValueError(f"Unsupported flashtype: {flashtype}")
+    if ddrtype not in ("", "DDR3", "DDR4"):
+        raise ValueError(f"Unsupported ddrtype: {ddrtype!r}")
     flash_val = FLASHTYPE_MAP[flashtype]
 
     flags = 0
@@ -82,7 +89,7 @@ def build_zyxel_vtoken(
 
     buf = bytearray(0x400)
     struct.pack_into(f"{fmt}I", buf, 0x00, img_crc)
-    struct.pack_into("<I", buf, 0x04, version)
+    struct.pack_into(f"{fmt}I", buf, 0x04, version)
     struct.pack_into(f"{fmt}I", buf, 0x08, chip_val)
     struct.pack_into(f"{fmt}I", buf, 0x0C, flash_val)
     struct.pack_into(f"{fmt}I", buf, 0x10, flags)
@@ -98,7 +105,7 @@ def build_zyxel_vtoken(
     fw_ex_bytes = fw_version_ex.encode("ascii")[:0x1E]
     buf[0x82 : 0x82 + len(fw_ex_bytes)] = fw_ex_bytes
 
-    if len(model_id) != 4:
+    if not re.fullmatch(r"[0-9A-Fa-f]{4}", model_id):
         raise ValueError("model_id must be 4 hex characters (e.g. '454A')")
     for i, ch in enumerate(model_id):
         buf[0x52 + i] = int(ch, 16)
@@ -120,9 +127,9 @@ def main():
     parser.add_argument("--endian", default="little", choices=["little", "big"])
     parser.add_argument("--chip", default="63138")
     parser.add_argument("--flashtype", default="NAND128", choices=list(FLASHTYPE_MAP.keys()))
-    parser.add_argument("--btrm", type=int, default=1)
-    parser.add_argument("--pmc", type=int, default=0)
-    parser.add_argument("--ddrtype", default="")
+    parser.add_argument("--btrm", type=int, default=1, choices=[0, 1])
+    parser.add_argument("--pmc", type=int, default=0, choices=[0, 1])
+    parser.add_argument("--ddrtype", default="", choices=["", "DDR3", "DDR4"])
     parser.add_argument("--kernelfile", default="", help="Kernel/merged file for Zyxel checksum")
     parser.add_argument("--rootfsfile", default="", help="Rootfs/fake_rootfs file for Zyxel checksum")
     parser.add_argument("--product", default=os.environ.get("PRODUCTNAME", "VMG8825-B50B"))

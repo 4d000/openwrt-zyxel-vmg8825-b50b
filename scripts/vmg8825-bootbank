@@ -428,8 +428,9 @@ cmd_switch() {
 	fi
 
 	MNT_SWITCH=$(mktemp -d /tmp/vmg8825-switch.XXXXXX)
-	if ! mount -t jffs2 -o rw "/dev/mtdblock$ACT_IDX" "$MNT_SWITCH" 2>/dev/null; then
-		echo "ERROR: Failed to mount /dev/mtdblock${ACT_IDX} read-write (partition may be read-only or non-JFFS2)." >&2
+	if ! mount -t jffs2 -o rw "/dev/mtdblock$ACT_IDX" "$MNT_SWITCH" 2>/dev/null && \
+	   ! mount -t jffs2 -o rw "mtd:$ACT_PART" "$MNT_SWITCH" 2>/dev/null; then
+		echo "ERROR: Failed to mount /dev/mtdblock${ACT_IDX} (mtd:${ACT_PART}) read-write (partition may be read-only or non-JFFS2)." >&2
 		exit 1
 	fi
 

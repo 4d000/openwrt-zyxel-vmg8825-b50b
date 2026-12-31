@@ -59,7 +59,7 @@
 
 #define THERMAL_ZONE_MODE_PATH "/sys/class/thermal/thermal_zone0/mode"
 
-static int g_tz_paused = 0;
+static volatile sig_atomic_t g_tz_paused = 0;
 
 static void restore_thermal_zone(void) {
     if (!g_tz_paused) return;

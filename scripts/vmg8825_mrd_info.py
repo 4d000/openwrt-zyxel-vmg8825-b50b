@@ -24,13 +24,14 @@ def read_cstr(buf: bytes, offset: int, max_len: int) -> str:
 
 
 def inspect_cferom(path: str):
-    data = open(path, "rb").read()
+    with open(path, "rb") as f:
+        data = f.read()
     print(f"File: {path} ({len(data)} bytes)")
 
     # Broadcom NVRAM block sits at 0x10580 in BCM63138 NAND cferom (128 KiB)
     nvram_off = 0x10580
-    if len(data) < nvram_off + 0x200:
-        sys.exit("ERROR: File is smaller than a 128 KiB BCM63138 mtd0_cferom.bin dump.")
+    if len(data) < nvram_off + 0x288:
+        sys.exit("ERROR: File is smaller than a BCM63138 mtd0_cferom.bin dump.")
 
     nvram_ver = struct.unpack_from("<I", data, nvram_off)[0]
     board_id = read_cstr(data, nvram_off + 0x104, 16)
@@ -47,7 +48,7 @@ def inspect_cferom(path: str):
 
     # Zyxel MRD block sits in the second 64 KiB block after CFE NVRAM (~0x10800..0x20000)
     mrd_off = -1
-    for vendor_marker in (b"Zyxel", b"ZyXEL"):
+    for vendor_marker in (b"Zyxel Communications", b"ZyXEL Communications", b"Zyxel", b"ZyXEL"):
         pos = data.find(vendor_marker, nvram_off + 0x300)
         if pos != -1:
             mrd_off = pos
@@ -57,13 +58,16 @@ def inspect_cferom(path: str):
         mrd_vendor = read_cstr(data, mrd_off, 32)
         mrd_product = read_cstr(data, mrd_off + 0x20, 32)
         raw_mid = data[mrd_off + 0x40 : mrd_off + 0x44]
-        model_id = "".join(f"{b:X}" for b in raw_mid)
+        valid_nibbles = all(b < 16 for b in raw_mid)
+        model_id = "".join(f"{b:X}" for b in raw_mid) if valid_nibbles else raw_mid.hex().upper()
         print("Zyxel MRD Hardware Identity:")
         print(f"  MRD offset     : 0x{mrd_off:x}")
         print(f"  Vendor         : {mrd_vendor}")
         print(f"  Product        : {mrd_product}")
         print(f"  Model ID       : {model_id}")
-        if model_id == "4543":
+        if not valid_nibbles:
+            print("  Detected Brand : Unknown / non-nibble Model ID (check Firmware Version in Zyxel Web GUI)")
+        elif model_id == "4543":
             print("  Detected Brand : WindTre Home&Life HUB (ABLZ / 4543 -> use --brand wind3)")
         elif model_id == "454A":
             print("  Detected Brand : Generic Unbranded Zyxel (ABNY / 454A -> use --brand generic)")

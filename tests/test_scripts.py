@@ -28,6 +28,7 @@ def load_module(name: str, rel_path: str):
 addvtoken = load_module("addvtoken", "openwrt-overlay/scripts/addvtoken.py")
 factory = load_module("vmg8825_factory_builder", "scripts/vmg8825_factory_builder.py")
 calib = load_module("vmg8828_calibration", "scripts/vmg8828_calibration.py")
+mrd_info = load_module("vmg8825_mrd_info", "scripts/vmg8825_mrd_info.py")
 
 
 def make_synthetic_vmlinux_lz(board_compat: bytes) -> bytes:
@@ -185,6 +186,23 @@ class TestAddVToken(unittest.TestCase):
             addvtoken.build_zyxel_vtoken(b"abc", flashtype="INVALID")
         with self.assertRaises(ValueError):
             addvtoken.build_zyxel_vtoken(b"abc", model_id="45", zyxel_ext=True)
+        with self.assertRaises(ValueError):
+            addvtoken.build_zyxel_vtoken(b"abc", model_id="٤٥٤٣", zyxel_ext=True)
+        with self.assertRaises(ValueError):
+            addvtoken.build_zyxel_vtoken(b"abc", endian="middle")
+        with self.assertRaises(ValueError):
+            addvtoken.build_zyxel_vtoken(b"abc", ddrtype="DDR5")
+        with self.assertRaises(ValueError):
+            addvtoken.build_zyxel_vtoken(b"abc", chip="100000000")
+
+    def test_big_endian_zyxel_ext_version_tag(self):
+        payload = b"big-endian-test" * 16
+        wfi = addvtoken.build_zyxel_vtoken(payload, endian="big", zyxel_ext=False)
+        ext = addvtoken.build_zyxel_vtoken(
+            payload, endian="big", kernel_data=payload, zyxel_ext=True
+        )
+        self.assertEqual(wfi[4:8], b"2W\x00\x00")
+        self.assertEqual(ext[4:8], wfi[4:8])
 
     def test_cli_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
@@ -365,6 +383,98 @@ class TestFactoryBuilder(unittest.TestCase):
             self.assertEqual(e_machine, 40)
             self.assertEqual(e_entry, 0x04000000)
 
+    def test_jffs2_spurious_magic_oob_csize_and_hardlink(self):
+        # Craft a valid JFFS2 image followed by spurious 0x1985 magic with bad hdr_crc
+        # and a valid-hdr_crc node with out-of-bounds csize.
+        valid = factory.make_jffs2_bootfs(
+            [("cferam.000", b"VALID-CFE")],
+            pad_size=factory.ERASE_SIZE,
+        )
+        spurious = struct.pack("<HHII", factory.JFFS2_MAGIC_BITMASK, factory.JFFS2_NODETYPE_INODE, 80, 0xDEADBEEF) + b"\x99" * 64
+        bad_hdr = struct.pack("<HHI", factory.JFFS2_MAGIC_BITMASK, factory.JFFS2_NODETYPE_INODE, 72)
+        bad_inode = bad_hdr + struct.pack("<I", factory.jffs2_crc32(bad_hdr)) + (
+            struct.pack("<IIHHIIIIIIIIBBH", 2, 99, 0o100644, 0, 0, 100, 0, 0, 0, 0, 9999, 100, factory.JFFS2_COMPR_ZLIB, 0, 0)
+            + b"\x00" * 12
+        )
+        files = factory.extract_jffs2_files(valid + spurious + bad_inode, max_scan=factory.ERASE_SIZE * 2)
+        self.assertEqual(files["cferam.000"], b"VALID-CFE")
+
+        nested = make_nested_jffs2({"etc/wlan/dhd/4366c0/rtecdc.bin": b"BLOB"})
+        extracted = factory.extract_jffs2_paths(
+            nested + spurious + bad_inode,
+            ["etc/wlan/dhd/4366c0/rtecdc.bin", "/etc/wlan/dhd/4366c0/rtecdc.bin"],
+        )
+        self.assertEqual(extracted["etc/wlan/dhd/4366c0/rtecdc.bin"], b"BLOB")
+        self.assertEqual(extracted["/etc/wlan/dhd/4366c0/rtecdc.bin"], b"BLOB")
+
+    def test_cli_validation_and_cross_board_override_guards(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            owrt_8825 = td / "owrt-8825.bin"
+            owrt_8828 = td / "owrt-8828.bin"
+            owrt_unknown = td / "owrt-unknown.bin"
+            oem_8825 = td / "oem-8825.bin"
+            cfe_8825 = td / "cfe-8825.bin"
+            cfe_8828 = td / "cfe-8828.bin"
+            cfe_unknown = td / "cfe-unknown.bin"
+            out = td / "out.ras.bin"
+
+            owrt_8825.write_bytes(make_synthetic_openwrt_bin(b"zyxel,vmg8825-b50b\x00"))
+            owrt_8828.write_bytes(make_synthetic_openwrt_bin(b"zyxel,vmg8828-b50b\x00"))
+            owrt_unknown.write_bytes(make_synthetic_openwrt_bin(b"zyxel,unknown-board\x00"))
+            cfe_8825_b = make_synthetic_cferam(b"VMG8825_B50B")
+            cfe_8828_b = make_synthetic_cferam(b"VMG8828_B50B")
+            cfe_8825.write_bytes(cfe_8825_b)
+            cfe_8828.write_bytes(cfe_8828_b)
+            cfe_unknown.write_bytes(make_synthetic_cferam(b"GENERIC_CFE"))
+            oem_8825.write_bytes(make_synthetic_oem_bin("VMG8825-B50B", "V5.13(ABLZ.1)C0", "4543", cfe_8825_b))
+
+            # 1. Mutual exclusion: --oem + --cferam
+            r = self._run_factory([
+                "--oem", str(oem_8825), "--cferam", str(cfe_8825),
+                "--openwrt", str(owrt_8825), "-o", str(out),
+            ])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("mutually exclusive", r.stderr)
+
+            # 2. Mutual exclusion: --inspect + --openwrt
+            r = self._run_factory(["--inspect", str(oem_8825), "--openwrt", str(owrt_8825)])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("mutually exclusive", r.stderr)
+
+            # 3. --brand vmg8828 cannot be bypassed on VMG8825 inputs using --product
+            r = self._run_factory([
+                "--cferam", str(cfe_8825), "--openwrt", str(owrt_8825),
+                "--brand", "vmg8828", "--product", "CUSTOM", "-o", str(out),
+            ])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("--brand vmg8828", r.stderr)
+
+            # 4. --brand generic cannot be bypassed on VMG8828 inputs using --fw-version/--model-id
+            r = self._run_factory([
+                "--cferam", str(cfe_8828), "--openwrt", str(owrt_8828),
+                "--brand", "generic", "--fw-version", "V5.17", "--model-id", "4556", "-o", str(out),
+            ])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("no generic ABNY/454A variant", r.stderr)
+
+            # 5. Unidentified cferam + unidentified OpenWrt + explicit --brand vmg8828 succeeds
+            r = self._run_factory([
+                "--cferam", str(cfe_unknown), "--openwrt", str(owrt_unknown),
+                "--brand", "vmg8828", "-o", str(out),
+            ])
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(factory.parse_vzytoken(out.read_bytes())["model_id"], "4556")
+
+            # 6. --extract-wifi-fw rejects corrupt OEM checksum
+            bad_oem = bytearray(oem_8825.read_bytes())
+            bad_oem[-1] ^= 0xFF
+            bad_oem_p = td / "bad_wifi_oem.bin"
+            bad_oem_p.write_bytes(bytes(bad_oem))
+            r = self._run_factory(["--oem", str(bad_oem_p), "--extract-wifi-fw", str(td / "fw_out")])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("CRC32/header checksum", r.stderr)
+
 
 class TestVMG8828Calibration(unittest.TestCase):
     def test_jffs2_rtime_and_nested_extract(self):
@@ -485,6 +595,80 @@ class TestVMG8828Calibration(unittest.TestCase):
         self.assertIn("pcie/1/1/macaddr=aa:bb:cc:dd:ee:01\n", out)
         self.assertIn("pcie/2/1/devid=0x43c4\n", out)
         self.assertNotIn("pcie/2/1/macaddr=", out)
+
+    def test_jffs2_spurious_magic_elf_and_decode_bounds(self):
+        nested = make_nested_jffs2({"etc/wlan/bcm43664_map.bin": b"MAPDATA"})
+        spurious = struct.pack("<HHII", calib.JFFS2_MAGIC_BITMASK, calib.JFFS2_NODETYPE_INODE, 80, 0xDEADBEEF) + b"\x99" * 64
+        bad_hdr = struct.pack("<HHI", calib.JFFS2_MAGIC_BITMASK, calib.JFFS2_NODETYPE_INODE, 72)
+        bad_inode = bad_hdr + struct.pack("<I", calib.jffs2_crc32(bad_hdr)) + (
+            struct.pack("<IIHHIIIIIIIIBBH", 2, 99, 0o100644, 0, 0, 100, 0, 0, 0, 0, 9999, 100, calib.JFFS2_COMPR_ZLIB, 0, 0)
+            + b"\x00" * 12
+        )
+        found = calib.extract_jffs2_paths(nested + spurious + bad_inode, ["etc/wlan/bcm43664_map.bin"])
+        self.assertEqual(found["etc/wlan/bcm43664_map.bin"], b"MAPDATA")
+
+        with self.assertRaises(ValueError):
+            calib.load_elf_bytes(b"not-an-elf")
+        with self.assertRaises(ValueError):
+            calib.read_radio(b"\x00" * 64, b"\x00" * 10, calib.PATCH_VA_5G)
+        with self.assertRaises(ValueError):
+            calib.read_radio(b"\x00" * 64, b"\x00" * (calib.SROM_WORDS * 2), calib.PATCH_VA_5G)
+
+        # Zero mask or out-of-range offset must not crash decode()
+        decoded = calib.decode([0] * 10, [("zero_mask", 0, [(0, 0, 0)]), ("oob", 0, [(999, 0xFFFF, 0)])])
+        self.assertEqual(decoded, {"sromrev": "13"})
+
+        r = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts/vmg8828_calibration.py"),
+                "--oem", "nonexistent.bin",
+                "--mac-5g", "invalid-mac",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Invalid MAC address", r.stderr)
+
+
+class TestMRDInfo(unittest.TestCase):
+    def test_mrd_info_bounds_and_detection(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            short_p = td / "short.bin"
+            short_p.write_bytes(b"\x00" * (0x10580 + 0x200))
+            r = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "scripts/vmg8825_mrd_info.py"), str(short_p)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("smaller than", r.stderr)
+
+            cferom = bytearray(b"\xff" * 0x20000)
+            nvram_off = 0x10580
+            struct.pack_into("<I", cferom, nvram_off, 6)
+            cferom[nvram_off + 0x104 : nvram_off + 0x104 + 12] = b"963138_ZYXEL"
+            struct.pack_into("<I", cferom, nvram_off + 0x11C, 8)
+            cferom[nvram_off + 0x278 : nvram_off + 0x278 + 8] = b"VOICE_ID"
+            mrd_off = 0x10900
+            cferom[mrd_off : mrd_off + 26] = b"Zyxel Communications Corp."
+            cferom[mrd_off + 0x20 : mrd_off + 0x2C] = b"VMG8828-B50B"
+            cferom[mrd_off + 0x40 : mrd_off + 0x44] = bytes([4, 5, 5, 6])
+
+            valid_p = td / "cferom.bin"
+            valid_p.write_bytes(bytes(cferom))
+            r = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "scripts/vmg8825_mrd_info.py"), str(valid_p)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Board ID       : 963138_ZYXEL", r.stdout)
+            self.assertIn("Voice Board ID : VOICE_ID", r.stdout)
+            self.assertIn("Model ID       : 4556", r.stdout)
+            self.assertIn("WindTre VMG8828-B50B", r.stdout)
 
 
 class TestShellScripts(unittest.TestCase):
@@ -799,6 +983,82 @@ class TestShellScripts(unittest.TestCase):
             r = subprocess.run([str(script), "switch", "--dry-run"], env=env, capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("missing vmlinux.lz", r.stderr)
+
+    def test_vmg8825_ssh_backup_and_install_mocked_ssh(self):
+        script = str(REPO_ROOT / "scripts/vmg8825_ssh_backup_and_install.sh")
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            bindir = td / "bin"
+            bindir.mkdir()
+            outdir = td / "backup"
+            outdir.mkdir()
+            (outdir / "existing_subdir").mkdir()
+            (outdir / "SHA256SUMS.tmp").write_text("stale\n", encoding="utf-8")
+
+            # Mock ssh script handling /proc/mtd, mtd0/mtd1 dumps, cferam extraction, and failure mode
+            mock_ssh = bindir / "ssh"
+            mock_ssh.write_text(
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                "remote_cmd=\"${!#}\"\n"
+                "case \"$remote_cmd\" in\n"
+                "  *'--help'*)\n"
+                "    echo 'SSH_CALLED_WITH_HELP' >&2\n"
+                "    exit 99\n"
+                "    ;;\n"
+                "  'cat /proc/mtd')\n"
+                "    printf 'dev:    size   erasesize  name\\r\\n'\n"
+                "    printf 'mtd0: 00000010 00020000 \"cferom\"\\r\\n'\n"
+                "    if [ \"${FAIL_MTD1:-0}\" = \"1\" ]; then\n"
+                "      printf 'mtd1: 00000008 00020000 \"badpart\"\\r\\n'\n"
+                "    fi\n"
+                "    printf 'mtd5: 0bc00000 00020000 \"firmware\"\\r\\n'\n"
+                "    ;;\n"
+                "  *'/dev/mtd0'*)\n"
+                "    printf '0123456789abcdef'\n"
+                "    ;;\n"
+                "  *'/dev/mtd1'*)\n"
+                "    exit 1\n"
+                "    ;;\n"
+                "  *'cferam.'*)\n"
+                "    printf 'CFERAM_DATA'\n"
+                "    ;;\n"
+                "  *)\n"
+                "    exit 1\n"
+                "    ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            mock_ssh.chmod(0o755)
+
+            env = dict(os.environ)
+            env["PATH"] = f"{bindir}:{env.get('PATH', '/usr/bin:/bin')}"
+
+            # 1. unlock-gui --help must show usage (exit 0) without calling ssh
+            r = subprocess.run([script, "unlock-gui", "--help"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("SSH_CALLED_WITH_HELP", r.stderr)
+            self.assertIn("Usage:", r.stdout)
+
+            # 2. Successful backup with subdir + stale SHA256SUMS.tmp in outdir
+            r = subprocess.run([script, "backup", "root@192.0.2.1", str(outdir)], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((outdir / "mtd0_cferom.bin").read_bytes(), b"0123456789abcdef")
+            self.assertEqual((outdir / "cferam_router.bin").read_bytes(), b"CFERAM_DATA")
+            self.assertFalse((outdir / "SHA256SUMS.tmp").exists())
+            chk = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=outdir, capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+
+            # 3. Failing mtd1 warns cleanly, removes partial file, still runs SHA256SUMS, and exits non-zero
+            env_fail = dict(env)
+            env_fail["FAIL_MTD1"] = "1"
+            outdir2 = td / "backup_fail"
+            r = subprocess.run([script, "backup", "root@192.0.2.1", str(outdir2)], env=env_fail, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("Failed to dump mtd1", r.stderr)
+            self.assertFalse((outdir2 / "mtd1_badpart.bin").exists())
+            self.assertTrue((outdir2 / "mtd0_cferom.bin").exists())
+            self.assertTrue((outdir2 / "SHA256SUMS").exists())
 
 
 if __name__ == "__main__":

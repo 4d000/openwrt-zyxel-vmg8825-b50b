@@ -165,11 +165,13 @@ read_hwnat() {
 			0|false|'') hwnat_enabled="false" ;;
 		esac
 	elif command -v uci >/dev/null 2>&1; then
-		uci_val=$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || true)
-		case "$uci_val" in
-			1) hwnat_enabled="true" ;;
-			*) hwnat_enabled="false" ;;
-		esac
+		uci_sw=$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || true)
+		uci_hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || true)
+		if [ "$uci_sw" = "1" ] && [ "$uci_hw" = "1" ]; then
+			hwnat_enabled="true"
+		else
+			hwnat_enabled="false"
+		fi
 	fi
 
 	if [ -r "$HWNAT_FILE" ]; then

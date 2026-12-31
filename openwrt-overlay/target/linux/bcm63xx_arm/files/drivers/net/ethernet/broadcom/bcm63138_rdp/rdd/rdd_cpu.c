@@ -737,8 +737,17 @@ int rdd_cpu_tx_abs_init(void)
     g_abs_skbs = kcalloc(limit, sizeof(struct sk_buff *), GFP_KERNEL);
     g_abs_dmas = kcalloc(limit, sizeof(dma_addr_t), GFP_KERNEL);
     g_abs_lens = kcalloc(limit, sizeof(uint16_t), GFP_KERNEL);
-    if (!g_abs_free_ring || !g_abs_skbs || !g_abs_dmas || !g_abs_lens)
+    if (!g_abs_free_ring || !g_abs_skbs || !g_abs_dmas || !g_abs_lens) {
+        kfree(g_abs_free_ring);
+        kfree(g_abs_skbs);
+        kfree(g_abs_dmas);
+        kfree(g_abs_lens);
+        g_abs_free_ring = NULL;
+        g_abs_skbs = NULL;
+        g_abs_dmas = NULL;
+        g_abs_lens = NULL;
         return -ENOMEM;
+    }
 
     for (i = 0; i < limit; i++)
         g_abs_free_ring[i] = (uint16_t)i;

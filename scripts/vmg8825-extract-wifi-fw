@@ -98,7 +98,7 @@ cleanup() {
 	umount "$MNT" 2>/dev/null || true
 	rmdir "$MNT" 2>/dev/null || true
 }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
 
 mkdir -p "$MNT"
 mtd_dev=$(awk -F: '/"firmware_backup"/{print $1; exit}' /proc/mtd)

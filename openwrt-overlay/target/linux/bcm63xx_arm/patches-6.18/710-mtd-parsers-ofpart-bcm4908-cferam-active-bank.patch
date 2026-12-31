@@ -47,7 +47,7 @@ diff --git a/drivers/mtd/parsers/ofpart_bcm4908.c b/drivers/mtd/parsers/ofpart_b
  
  static long long bcm4908_partitions_fw_offset(void)
  {
-@@ -47,19 +55,131 @@
+@@ -47,19 +55,136 @@
  	return -ENOENT;
  }
  
@@ -80,17 +80,22 @@ diff --git a/drivers/mtd/parsers/ofpart_bcm4908.c b/drivers/mtd/parsers/ofpart_b
 +		return -1;
 +
 +	for (eb_off = part_off; eb_off < scan_end; eb_off += esize) {
++		u64 eb_end = min_t(u64, eb_off + esize, scan_end);
++
 +		if (mtd_block_isbad(mtd, eb_off) > 0)
 +			continue;
 +
 +		off = eb_off;
-+		while (off + sizeof(struct jffs2_raw_dirent) <= eb_off + esize) {
++		while (off + sizeof(struct jffs2_raw_dirent) <= eb_end) {
 +			struct jffs2_raw_dirent *d = (struct jffs2_raw_dirent *)buf;
++			size_t read_len = min_t(size_t, sizeof(buf), eb_end - off);
 +			size_t retlen;
 +			u16 magic, nodetype;
 +			u32 totlen;
++			int ret;
 +
-+			if (mtd_read(mtd, off, sizeof(buf), &retlen, buf) ||
++			ret = mtd_read(mtd, off, read_len, &retlen, buf);
++			if ((ret && !mtd_is_bitflip(ret)) ||
 +			    retlen < sizeof(struct jffs2_raw_dirent))
 +				break;
 +
@@ -100,7 +105,7 @@ diff --git a/drivers/mtd/parsers/ofpart_bcm4908.c b/drivers/mtd/parsers/ofpart_b
 +
 +			totlen = le32_to_cpu(d->totlen.v32);
 +			if (totlen < sizeof(struct jffs2_unknown_node) ||
-+			    off + totlen > eb_off + esize)
++			    off + totlen > eb_end)
 +				break;
 +
 +			nodetype = le16_to_cpu(d->nodetype.v16);

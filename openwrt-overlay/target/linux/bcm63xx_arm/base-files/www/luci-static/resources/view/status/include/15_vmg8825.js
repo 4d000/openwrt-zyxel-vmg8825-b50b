@@ -16,6 +16,8 @@ return baseclass.extend({
 
 	render: function(info) {
 		var data = L.isObject(info) ? info : {};
+		if (!Object.keys(data).length)
+			return null;
 
 		var tempStr = null;
 		if (typeof data.temp_mc === 'number') {

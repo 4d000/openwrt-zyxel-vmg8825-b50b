@@ -383,7 +383,7 @@ index 240fe89..190c4fa 100644
 +	if (err)
 +		goto out;
 +	info->tail.crc32 = cpu_to_le32(info->crc32);
-+	if (fseek(fp, -sizeof(struct bcm4908img_tail), SEEK_END) ||
++	if (fseek(fp, -(long)sizeof(struct bcm4908img_tail), SEEK_END) ||
 +	    fwrite(&info->tail, 1, sizeof(info->tail), fp) != sizeof(info->tail)) {
 +		err = -EIO;
 +		goto out;
@@ -417,7 +417,7 @@ index 240fe89..190c4fa 100644
  	} else {
  		err = -EINVAL;
  		fprintf(stderr, "Unsupported bootfs command: %s\n", cmd);
-@@ -975,6 +1278,297 @@ out:
+@@ -975,6 +1278,300 @@ out:
  	return err;
  }
  
@@ -464,7 +464,10 @@ index 240fe89..190c4fa 100644
 +	nsum = je32_to_cpu(rs->sum_num);
 +
 +	for (idx = 0; idx < nsum && spos + sizeof(jint16_t) <= send; idx++) {
-+		uint16_t nt = le16_to_cpu(*(const uint16_t *)(eb + spos));
++		uint16_t nt_le, nt;
++
++		memcpy(&nt_le, eb + spos, sizeof(nt_le));
++		nt = le16_to_cpu(nt_le);
 +
 +		if (nt == JFFS2_NODETYPE_INODE) {
 +			if (spos + sizeof(struct jffs2_sum_inode_flash) > send)
@@ -715,7 +718,7 @@ index 240fe89..190c4fa 100644
  /**************************************************
   * Start
   **************************************************/
-@@ -1002,6 +1596,11 @@ static void usage() {
+@@ -1002,6 +1599,11 @@ static void usage() {
  	printf("\t-i <file>\t\t\t\tinput BCM490 image\n");
  	printf("\tls\t\t\t\t\tlist bootfs files\n");
  	printf("\tmv <source> <dest>\t\t\trename bootfs file\n");
@@ -727,7 +730,7 @@ index 240fe89..190c4fa 100644
  }
  
  int main(int argc, char **argv) {
-@@ -1015,6 +1614,10 @@ int main(int argc, char **argv) {
+@@ -1015,6 +1617,10 @@ int main(int argc, char **argv) {
  			return bcm4908img_extract(argc, argv);
  		else if (!strcmp(argv[1], "bootfs"))
  			return bcm4908img_bootfs(argc, argv);

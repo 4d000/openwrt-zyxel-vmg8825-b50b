@@ -23,6 +23,7 @@
 
 import argparse
 import lzma
+import re
 import struct
 import sys
 import zlib
@@ -73,6 +74,11 @@ def jffs2_rtime_decompress(src: bytes, dst_len: int) -> bytes:
     return bytes(out[:dst_len])
 
 
+def jffs2_crc32(data: bytes) -> int:
+    """Linux JFFS2 CRC32 (matches kernel `crc32(0, buf, len)`)."""
+    return zlib.crc32(data, 0xFFFFFFFF) ^ 0xFFFFFFFF
+
+
 def extract_jffs2_paths(buf: bytes, target_paths: list) -> dict:
     """Two-pass little-endian JFFS2 extractor for specific paths inside an OEM .bin."""
     limit = len(buf)
@@ -88,16 +94,18 @@ def extract_jffs2_paths(buf: bytes, target_paths: list) -> dict:
             else:
                 pos += 4
             continue
-        if totlen < 12 or pos + totlen > limit:
+        hdr_crc = struct.unpack_from("<I", buf, pos + 8)[0]
+        if totlen < 12 or pos + totlen > limit or jffs2_crc32(buf[pos : pos + 8]) != hdr_crc:
             pos += 4
             continue
         if nodetype == JFFS2_NODETYPE_DIRENT and totlen >= 40:
             pino, version, ino, _mctime, nsize, _ftype = struct.unpack_from("<IIIIBB", buf, pos + 12)
-            name = buf[pos + 40 : pos + 40 + nsize].decode("ascii", "replace")
-            key = (pino, name)
-            prev = dirents.get(key)
-            if prev is None or version >= prev[0]:
-                dirents[key] = (version, ino)
+            if 40 + nsize <= totlen:
+                name = buf[pos + 40 : pos + 40 + nsize].decode("ascii", "replace")
+                key = (pino, name)
+                prev = dirents.get(key)
+                if prev is None or version >= prev[0]:
+                    dirents[key] = (version, ino)
         pos = (pos + totlen + 3) & ~3
 
     target_inos = {}
@@ -111,7 +119,7 @@ def extract_jffs2_paths(buf: bytes, target_paths: list) -> dict:
                 break
             cur_ino = entry[1]
         if found:
-            target_inos[cur_ino] = path
+            target_inos.setdefault(cur_ino, []).append(path)
 
     if not target_inos:
         return {}
@@ -127,7 +135,8 @@ def extract_jffs2_paths(buf: bytes, target_paths: list) -> dict:
             else:
                 pos += 4
             continue
-        if totlen < 12 or pos + totlen > limit:
+        hdr_crc = struct.unpack_from("<I", buf, pos + 8)[0]
+        if totlen < 12 or pos + totlen > limit or jffs2_crc32(buf[pos : pos + 8]) != hdr_crc:
             pos += 4
             continue
         if nodetype == JFFS2_NODETYPE_INODE and totlen >= 68:
@@ -137,22 +146,23 @@ def extract_jffs2_paths(buf: bytes, target_paths: list) -> dict:
                     ino, version, _mode, _uid, _gid, isize,
                     _atime, _mtime, _ctime, offset, csize, dsize, compr
                 ) = struct.unpack_from("<IIHHIIIIIIIIB", buf, pos + 12)
-                raw = buf[pos + 68 : pos + 68 + csize]
-                if compr == JFFS2_COMPR_NONE:
-                    chunk = raw[:dsize]
-                elif compr == JFFS2_COMPR_ZERO:
-                    chunk = b"\x00" * dsize
-                elif compr == JFFS2_COMPR_ZLIB:
-                    chunk = zlib.decompress(raw)
-                elif compr == JFFS2_COMPR_RTIME:
-                    chunk = jffs2_rtime_decompress(raw, dsize)
-                else:
-                    raise ValueError(f"Unsupported JFFS2 compression type {compr} in inode {ino}")
-                inodes.setdefault(ino, []).append((version, offset, chunk, isize))
+                if 68 + csize <= totlen:
+                    raw = buf[pos + 68 : pos + 68 + csize]
+                    if compr == JFFS2_COMPR_NONE:
+                        chunk = raw[:dsize]
+                    elif compr == JFFS2_COMPR_ZERO:
+                        chunk = b"\x00" * dsize
+                    elif compr == JFFS2_COMPR_ZLIB:
+                        chunk = zlib.decompress(raw)[:dsize]
+                    elif compr == JFFS2_COMPR_RTIME:
+                        chunk = jffs2_rtime_decompress(raw, dsize)
+                    else:
+                        raise ValueError(f"Unsupported JFFS2 compression type {compr} in inode {ino}")
+                    inodes.setdefault(ino, []).append((version, offset, chunk, isize))
         pos = (pos + totlen + 3) & ~3
 
     results = {}
-    for ino, path in target_inos.items():
+    for ino, paths in target_inos.items():
         frags = inodes.get(ino, [])
         if not frags:
             continue
@@ -163,20 +173,30 @@ def extract_jffs2_paths(buf: bytes, target_paths: list) -> dict:
             end = min(off + len(chunk), final_size)
             if off < final_size:
                 out[off:end] = chunk[: end - off]
-        results[path] = bytes(out)
+        data_bytes = bytes(out)
+        for path in paths:
+            results[path] = data_bytes
     return results
 
 
 def load_elf_bytes(data: bytes):
+    if len(data) < 52 or data[:6] != b"\x7fELF\x01\x01":
+        raise ValueError("Input dhd.ko is not a valid 32-bit little-endian ELF file")
     shoff = struct.unpack_from("<I", data, 32)[0]
     shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 46)
+    if shentsize < 40 or shnum == 0 or shoff + shnum * shentsize > len(data):
+        raise ValueError("Truncated or invalid ELF section header table in dhd.ko")
+    if shstrndx >= shnum:
+        raise ValueError("Invalid ELF shstrndx in dhd.ko")
     sections = [list(struct.unpack_from("<10I", data, shoff + i * shentsize))
                 for i in range(shnum)]
     strtab = sections[shstrndx][4]
 
     def name_at(off, table):
+        if table + off < 0 or table + off >= len(data):
+            return ""
         end = data.find(b"\0", table + off)
-        return data[table + off:end].decode("latin1") if 0 <= table + off < len(data) and end >= 0 else ""
+        return data[table + off:end].decode("latin1") if end >= 0 else data[table + off:].decode("latin1")
 
     names = [name_at(s[0], strtab) for s in sections]
     return data, sections, names
@@ -216,21 +236,31 @@ class Firmware:
             if sec[1] != 9:                      # SHT_REL
                 continue
             target = sec[7]
+            if sec[6] >= len(sections) or target >= len(sections):
+                continue
+            if sections[target][1] == 8:         # SHT_NOBITS
+                continue
             symtab = sections[sec[6]]
             for k in range(sec[5] // 8):
                 off, info = struct.unpack_from("<II", data, sec[4] + k * 8)
                 if info & 0xFF != 2:             # R_ARM_ABS32
                     continue
-                _, val, _, _, _, shndx = struct.unpack_from(
-                    "<IIIBBH", data, symtab[4] + (info >> 8) * 16)
+                sym_off = symtab[4] + (info >> 8) * 16
+                if sym_off + 16 > len(data) or sections[target][4] + off + 4 > len(data):
+                    continue
+                _, val, _, _, _, shndx = struct.unpack_from("<IIIBBH", data, sym_off)
                 addend = struct.unpack_from("<I", data, sections[target][4] + off)[0]
                 rel[(target, off)] = (shndx, val + addend)
         return rel
 
     def _cstr(self, sec, off):
+        if sec >= len(self.sections):
+            return ""
         base = self.sections[sec][4] + off
+        if base < 0 or base >= len(self.data):
+            return ""
         end = self.data.find(b"\0", base)
-        return self.data[base:end].decode("latin1")
+        return self.data[base:end].decode("latin1") if end >= 0 else self.data[base:].decode("latin1")
 
     def _entry(self, sec, off):
         _, mask, flags, field_off, fld_mask = struct.unpack_from(
@@ -293,11 +323,17 @@ def decode(words, fields):
             continue
         vals = []
         for off, mask, pf in parts:
-            shift = (mask & -mask).bit_length() - 1
             if pf & 1:                            # 32-bit value: two words
+                if off + 1 >= len(words):
+                    continue
                 vals.append((words[off] | words[off + 1] << 16, 0xFFFFFFFF))
             else:
+                if off >= len(words) or mask == 0:
+                    continue
+                shift = (mask & -mask).bit_length() - 1
                 vals.append(((words[off] & mask) >> shift, mask >> shift))
+        if not vals:
+            continue
         if flags & 0x10:                          # country code: two ASCII chars
             v = vals[0][0]
             if v not in (0, 0xFFFF):
@@ -313,9 +349,15 @@ def decode(words, fields):
 
 
 def read_radio(kernel, base_map, patch_va):
+    if len(base_map) != SROM_WORDS * 2:
+        raise ValueError(f"Expected {SROM_WORDS * 2}-byte base SROM map, got {len(base_map)} bytes")
     words = list(struct.unpack("<%dH" % SROM_WORDS, base_map))
     offset = patch_va - KERNEL_BASE
+    if offset < 0:
+        raise ValueError(f"Patch virtual address 0x{patch_va:08x} is below KERNEL_BASE 0x{KERNEL_BASE:08x}")
     while True:
+        if offset + 4 > len(kernel):
+            raise ValueError(f"Kernel patch table truncated at offset 0x{offset:x} (len={len(kernel)})")
         field_off, val = struct.unpack_from("<HH", kernel, offset)
         offset += 4
         if (field_off == 0 and val == 0) or field_off >= SROM_WORDS:
@@ -388,6 +430,10 @@ def main():
     ap.add_argument("--mac-5g", default="", help="optional, otherwise comes from cferom")
     ap.add_argument("--mac-2g", default="", help="optional, otherwise comes from cferom")
     args = ap.parse_args()
+
+    for label, mac in (("--mac-5g", args.mac_5g), ("--mac-2g", args.mac_2g)):
+        if mac and not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", mac):
+            ap.error(f"Invalid MAC address for {label}: {mac!r} (expected xx:xx:xx:xx:xx:xx)")
 
     if args.oem:
         if args.ko or args.map or args.kernel:

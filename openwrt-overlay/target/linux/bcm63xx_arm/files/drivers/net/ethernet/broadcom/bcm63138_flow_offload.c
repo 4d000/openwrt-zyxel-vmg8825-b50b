@@ -127,7 +127,7 @@ static const struct rhashtable_params bcm63138_flow_ht_params = {
 static bool bcm63138_is_sf2_dsa_dev(const struct net_device *conduit,
 				    struct net_device *dev, u8 *out_port)
 {
-#if IS_ENABLED(CONFIG_NET_DSA)
+#if IS_REACHABLE(CONFIG_NET_DSA)
 	struct dsa_port *dp;
 
 	if (!dev)
@@ -532,8 +532,10 @@ static int bcm63138_flow_offload_replace(struct bcm63138_flow_offload *offload,
 							 ETH_ALEN * 2, act);
 				break;
 			case FLOW_ACT_MANGLE_HDR_TYPE_IP4:
-				if (spec.is_ipv6)
+				if (spec.is_ipv6) {
+					offload->rejected_unsupported++;
 					return -EINVAL;
+				}
 				if (act->mangle.offset == offsetof(struct iphdr, saddr)) {
 					struct flow_action_entry sub = *act;
 
@@ -552,8 +554,10 @@ static int bcm63138_flow_offload_replace(struct bcm63138_flow_offload *offload,
 				}
 				break;
 			case FLOW_ACT_MANGLE_HDR_TYPE_IP6:
-				if (!spec.is_ipv6)
+				if (!spec.is_ipv6) {
+					offload->rejected_unsupported++;
 					return -EINVAL;
+				}
 				if (act->mangle.offset >= offsetof(struct ipv6hdr, saddr) &&
 				    act->mangle.offset + 4 <= offsetof(struct ipv6hdr, saddr) + 16) {
 					struct flow_action_entry sub = *act;
@@ -599,7 +603,7 @@ static int bcm63138_flow_offload_replace(struct bcm63138_flow_offload *offload,
 		case FLOW_ACTION_VLAN_POP:
 			break;
 		case FLOW_ACTION_VLAN_PUSH:
-			if (spec.tx_vlan_num >= 2 ||
+			if (spec.tx_pppoe || spec.tx_vlan_num >= 2 ||
 			    act->vlan.proto != htons(ETH_P_8021Q)) {
 				offload->rejected_unsupported++;
 				return -EOPNOTSUPP;
@@ -794,7 +798,8 @@ static int bcm63138_flow_offload_stats(struct bcm63138_flow_offload *offload,
 
 	cls->stats.pkts += d_pkts;
 	cls->stats.bytes += d_bytes;
-	if (time_after(entry->last_used, (unsigned long)cls->stats.lastused))
+	if (!cls->stats.lastused ||
+	    time_after(entry->last_used, (unsigned long)cls->stats.lastused))
 		cls->stats.lastused = entry->last_used;
 
 	return 0;
@@ -952,6 +957,7 @@ int bcm63138_flow_offload_setup_tc(struct bcm63138_flow_offload *offload,
 			spin_lock(&offload->block_cb_lock);
 			list_del(&block_cb->driver_list);
 			spin_unlock(&offload->block_cb_lock);
+			bcm63138_indr_promote_cb(offload, f->block);
 		}
 		return 0;
 
@@ -978,7 +984,7 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 	bool has_active;
 	flow_setup_cb_t *cb;
 
-	if (!netdev || !f || !f->block || type != TC_SETUP_FT)
+	if (!netdev || !f || type != TC_SETUP_FT)
 		return -EOPNOTSUPP;
 
 	if (f->binder_type != FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS)
@@ -988,9 +994,12 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 
 	switch (f->command) {
 	case FLOW_BLOCK_BIND:
-		spin_lock(&offload->block_cb_lock);
-		has_active = bcm63138_block_has_active_cb(offload, f->block);
-		spin_unlock(&offload->block_cb_lock);
+		has_active = false;
+		if (f->block) {
+			spin_lock(&offload->block_cb_lock);
+			has_active = bcm63138_block_has_active_cb(offload, f->block);
+			spin_unlock(&offload->block_cb_lock);
+		}
 		cb = has_active ? bcm63138_indr_noop_block_cb :
 				  bcm63138_flow_offload_block_cb;
 		block_cb = flow_indr_block_cb_alloc(cb, netdev, offload, NULL,
@@ -1005,6 +1014,9 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 		return 0;
 
 	case FLOW_BLOCK_UNBIND:
+		if (!f->block)
+			return -EINVAL;
+		spin_lock(&offload->block_cb_lock);
 		block_cb = flow_block_cb_lookup(f->block,
 						bcm63138_indr_noop_block_cb,
 						netdev);
@@ -1012,6 +1024,7 @@ static int bcm63138_indr_setup_tc_cb(struct net_device *netdev,
 			block_cb = flow_block_cb_lookup(f->block,
 							bcm63138_flow_offload_block_cb,
 							netdev);
+		spin_unlock(&offload->block_cb_lock);
 		if (!block_cb)
 			return -ENOENT;
 

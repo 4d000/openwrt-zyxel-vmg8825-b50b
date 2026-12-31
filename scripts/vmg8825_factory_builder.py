@@ -194,7 +194,7 @@ def build_vzytoken(
     buf[0x34 : 0x34 + len(fv_b)] = fv_b
     buf[0x82 : 0x82 + len(fv_b)] = fv_b
 
-    if len(model_id) != 4:
+    if not re.fullmatch(r"[0-9A-Fa-f]{4}", model_id):
         raise ValueError(f"model_id must be 4 hex chars (e.g. 4543 or 454A), got: {model_id!r}")
     for i, ch in enumerate(model_id):
         buf[0x52 + i] = int(ch, 16)
@@ -247,14 +247,15 @@ def extract_jffs2_files(buf: bytes, max_scan: int = BOOTFS_SIZE) -> dict:
                 pos += 4
             continue
 
-        if totlen < 12 or pos + totlen > limit:
+        hdr_crc = struct.unpack_from("<I", buf, pos + 8)[0]
+        if totlen < 12 or pos + totlen > limit or jffs2_crc32(buf[pos : pos + 8]) != hdr_crc:
             pos += 4
             continue
 
         if nodetype == JFFS2_NODETYPE_DIRENT and totlen >= 40:
             pino, version, ino, _mctime, nsize, ftype = struct.unpack_from("<IIIIBB", buf, pos + 12)
-            name = buf[pos + 40 : pos + 40 + nsize].decode("ascii", "replace")
-            if pino == 1:
+            if pino == 1 and 40 + nsize <= totlen:
+                name = buf[pos + 40 : pos + 40 + nsize].decode("ascii", "replace")
                 prev = dirents.get(name)
                 if prev is None or version >= prev[0]:
                     dirents[name] = (version, ino, ftype)
@@ -263,18 +264,19 @@ def extract_jffs2_files(buf: bytes, max_scan: int = BOOTFS_SIZE) -> dict:
                 ino, version, _mode, _uid, _gid, isize,
                 _atime, _mtime, _ctime, offset, csize, dsize, compr
             ) = struct.unpack_from("<IIHHIIIIIIIIB", buf, pos + 12)
-            raw = buf[pos + 68 : pos + 68 + csize]
-            if compr == JFFS2_COMPR_NONE:
-                chunk = raw[:dsize]
-            elif compr == JFFS2_COMPR_ZERO:
-                chunk = b"\x00" * dsize
-            elif compr == JFFS2_COMPR_ZLIB:
-                chunk = zlib.decompress(raw)
-            elif compr == JFFS2_COMPR_RTIME:
-                chunk = jffs2_rtime_decompress(raw, dsize)
-            else:
-                raise ValueError(f"Unsupported JFFS2 compression type {compr} in inode {ino}")
-            inodes.setdefault(ino, []).append((version, offset, chunk, isize))
+            if 68 + csize <= totlen:
+                raw = buf[pos + 68 : pos + 68 + csize]
+                if compr == JFFS2_COMPR_NONE:
+                    chunk = raw[:dsize]
+                elif compr == JFFS2_COMPR_ZERO:
+                    chunk = b"\x00" * dsize
+                elif compr == JFFS2_COMPR_ZLIB:
+                    chunk = zlib.decompress(raw)[:dsize]
+                elif compr == JFFS2_COMPR_RTIME:
+                    chunk = jffs2_rtime_decompress(raw, dsize)
+                else:
+                    raise ValueError(f"Unsupported JFFS2 compression type {compr} in inode {ino}")
+                inodes.setdefault(ino, []).append((version, offset, chunk, isize))
 
         pos = (pos + totlen + 3) & ~3
 
@@ -316,20 +318,22 @@ def extract_jffs2_paths(buf: bytes, target_paths: list) -> dict:
             else:
                 pos += 4
             continue
-        if totlen < 12 or pos + totlen > limit:
+        hdr_crc = struct.unpack_from("<I", buf, pos + 8)[0]
+        if totlen < 12 or pos + totlen > limit or jffs2_crc32(buf[pos : pos + 8]) != hdr_crc:
             pos += 4
             continue
         if nodetype == JFFS2_NODETYPE_DIRENT and totlen >= 40:
             pino, version, ino, _mctime, nsize, _ftype = struct.unpack_from("<IIIIBB", buf, pos + 12)
-            name = buf[pos + 40 : pos + 40 + nsize].decode("ascii", "replace")
-            key = (pino, name)
-            prev = dirents.get(key)
-            if prev is None or version >= prev[0]:
-                dirents[key] = (version, ino)
+            if 40 + nsize <= totlen:
+                name = buf[pos + 40 : pos + 40 + nsize].decode("ascii", "replace")
+                key = (pino, name)
+                prev = dirents.get(key)
+                if prev is None or version >= prev[0]:
+                    dirents[key] = (version, ino)
         pos = (pos + totlen + 3) & ~3
 
     # Resolve target paths to inode numbers
-    target_inos = {}  # ino -> target_path
+    target_inos = {}  # ino -> list of target_paths
     for path in target_paths:
         cur_ino = 1
         found = True
@@ -340,7 +344,7 @@ def extract_jffs2_paths(buf: bytes, target_paths: list) -> dict:
                 break
             cur_ino = entry[1]
         if found:
-            target_inos[cur_ino] = path
+            target_inos.setdefault(cur_ino, []).append(path)
 
     if not target_inos:
         return {}
@@ -357,7 +361,8 @@ def extract_jffs2_paths(buf: bytes, target_paths: list) -> dict:
             else:
                 pos += 4
             continue
-        if totlen < 12 or pos + totlen > limit:
+        hdr_crc = struct.unpack_from("<I", buf, pos + 8)[0]
+        if totlen < 12 or pos + totlen > limit or jffs2_crc32(buf[pos : pos + 8]) != hdr_crc:
             pos += 4
             continue
         if nodetype == JFFS2_NODETYPE_INODE and totlen >= 68:
@@ -367,22 +372,23 @@ def extract_jffs2_paths(buf: bytes, target_paths: list) -> dict:
                     ino, version, _mode, _uid, _gid, isize,
                     _atime, _mtime, _ctime, offset, csize, dsize, compr
                 ) = struct.unpack_from("<IIHHIIIIIIIIB", buf, pos + 12)
-                raw = buf[pos + 68 : pos + 68 + csize]
-                if compr == JFFS2_COMPR_NONE:
-                    chunk = raw[:dsize]
-                elif compr == JFFS2_COMPR_ZERO:
-                    chunk = b"\x00" * dsize
-                elif compr == JFFS2_COMPR_ZLIB:
-                    chunk = zlib.decompress(raw)
-                elif compr == JFFS2_COMPR_RTIME:
-                    chunk = jffs2_rtime_decompress(raw, dsize)
-                else:
-                    raise ValueError(f"Unsupported JFFS2 compression type {compr} in inode {ino}")
-                inodes.setdefault(ino, []).append((version, offset, chunk, isize))
+                if 68 + csize <= totlen:
+                    raw = buf[pos + 68 : pos + 68 + csize]
+                    if compr == JFFS2_COMPR_NONE:
+                        chunk = raw[:dsize]
+                    elif compr == JFFS2_COMPR_ZERO:
+                        chunk = b"\x00" * dsize
+                    elif compr == JFFS2_COMPR_ZLIB:
+                        chunk = zlib.decompress(raw)[:dsize]
+                    elif compr == JFFS2_COMPR_RTIME:
+                        chunk = jffs2_rtime_decompress(raw, dsize)
+                    else:
+                        raise ValueError(f"Unsupported JFFS2 compression type {compr} in inode {ino}")
+                    inodes.setdefault(ino, []).append((version, offset, chunk, isize))
         pos = (pos + totlen + 3) & ~3
 
     results = {}
-    for ino, path in target_inos.items():
+    for ino, paths in target_inos.items():
         frags = inodes.get(ino, [])
         if not frags:
             continue
@@ -393,7 +399,9 @@ def extract_jffs2_paths(buf: bytes, target_paths: list) -> dict:
             end = min(off + len(chunk), final_size)
             if off < final_size:
                 out[off:end] = chunk[: end - off]
-        results[path] = bytes(out)
+        data_bytes = bytes(out)
+        for path in paths:
+            results[path] = data_bytes
     return results
 
 
@@ -499,21 +507,23 @@ def make_jffs2_bootfs(file_list: list, pad_size: int = BOOTFS_SIZE) -> bytes:
 
 def find_ubi_offset(data: bytes) -> int:
     """Locate the first 128 KiB-aligned UBI# eraseblock after bootfs."""
-    for off in range(ERASE_SIZE, len(data) - 4, ERASE_SIZE):
+    for off in range(ERASE_SIZE, len(data) - 3, ERASE_SIZE):
         if data[off : off + 4] == b"UBI#":
             return off
     raise ValueError("Could not find UBI# rootfs partition in OpenWrt image")
 
 
 def cmd_inspect(path: str):
-    data = open(path, "rb").read()
+    with open(path, "rb") as f:
+        data = f.read()
     info = parse_vzytoken(data)
     print(f"File: {path} ({len(data)} bytes)")
     for k, v in info.items():
         print(f"  {k}: {v}")
         if k == "model_id" and v in MODEL_ID_NAMES:
             print(f"  model_id_info: {MODEL_ID_NAMES[v]}")
-    files = extract_jffs2_files(data)
+    payload = data[: len(data) - info["trailer_len"]] if info["trailer_len"] else data
+    files = extract_jffs2_files(payload)
     cferam_names = sorted(k for k in files if re.fullmatch(r"cferam\.\d{3}", k))
     if cferam_names:
         cferam_board = detect_cferam_board(files[cferam_names[-1]])
@@ -530,8 +540,12 @@ def cmd_inspect(path: str):
 
 def cmd_extract_wifi_fw(oem_path: str, out_dir: str):
     print(f"Scanning {oem_path} for Broadcom Wi-Fi firmware blobs (this takes a few seconds)...")
-    oem_data = open(oem_path, "rb").read()
+    with open(oem_path, "rb") as f:
+        oem_data = f.read()
     oem_info = parse_vzytoken(oem_data)
+    if oem_info["format"] == "zyxel-ras" and (not oem_info["crc_ok"] or not oem_info.get("hdr_sum_ok", True)):
+        sys.exit(f"ERROR: {oem_path} failed CRC32/header checksum verification (corrupt download?).")
+    oem_payload = oem_data[: len(oem_data) - oem_info["trailer_len"]] if oem_info["trailer_len"] else oem_data
     is_8828 = oem_info.get("product") == "VMG8828-B50B"
     if is_8828:
         print(
@@ -546,7 +560,7 @@ def cmd_extract_wifi_fw(oem_path: str, out_dir: str):
             "etc/wlan/dhd/4366c0/rtecdc.bin": "brcmfmac4366c-pcie.bin",
             "etc/wlan/dhd/43602a3/rtecdc.bin": "brcmfmac43602-pcie.bin",
         }
-    found = extract_jffs2_paths(oem_data, list(targets.keys()))
+    found = extract_jffs2_paths(oem_payload, list(targets.keys()))
     if not found:
         sys.exit("ERROR: No Broadcom dhd Wi-Fi firmware blobs found in the supplied OEM image.")
 
@@ -582,7 +596,8 @@ def cmd_extract_wifi_fw(oem_path: str, out_dir: str):
 
 def cmd_make_tftp_elf(initramfs_path: str, out_path: str, load_addr: int = 0x04000000):
     """Wrap raw OpenWrt initramfs.bin into a 32-bit LE ARM ELF for Zyxel CFE ATGO TFTP boot."""
-    payload = open(initramfs_path, "rb").read()
+    with open(initramfs_path, "rb") as f:
+        payload = f.read()
     if len(payload) < 65536:
         sys.exit(f"ERROR: {initramfs_path} looks too small ({len(payload)} bytes) to be an initramfs image.")
     ehdr_size = 52
@@ -647,6 +662,10 @@ def main():
     p.add_argument("--model-id", help="Override 4-hex-char Zyxel model ID (default: derived from --brand or --oem)")
     args = p.parse_args()
 
+    modes = sum(bool(x) for x in (args.inspect, args.make_tftp_elf, args.extract_wifi_fw, args.openwrt))
+    if modes > 1:
+        p.error("--inspect, --make-tftp-elf, --extract-wifi-fw, and --openwrt are mutually exclusive modes")
+
     if args.inspect:
         cmd_inspect(args.inspect)
         return
@@ -662,21 +681,30 @@ def main():
         cmd_extract_wifi_fw(args.oem, args.extract_wifi_fw)
         return
 
+    if args.oem and args.cferam:
+        p.error("--oem and --cferam are mutually exclusive")
+
     if not args.openwrt or (not args.oem and not args.cferam):
         p.error("--openwrt and either --oem or --cferam are required (or use --inspect / --extract-wifi-fw)")
 
     # Extract OpenWrt vmlinux.lz + UBI rootfs early so we can cross-check board identity
-    owrt_data = open(args.openwrt, "rb").read()
+    with open(args.openwrt, "rb") as f:
+        owrt_data = f.read()
     owrt_info = parse_vzytoken(owrt_data)
-    if owrt_info.get("trailer_len") and not owrt_info.get("crc_ok", True):
-        sys.exit(f"ERROR: {args.openwrt} failed trailer CRC32 verification (corrupt download?).")
+    if owrt_info.get("trailer_len") and (
+        not owrt_info.get("crc_ok", True) or not owrt_info.get("hdr_sum_ok", True)
+    ):
+        sys.exit(f"ERROR: {args.openwrt} failed trailer CRC32/header verification (corrupt download?).")
     owrt_payload = owrt_data[: len(owrt_data) - owrt_info["trailer_len"]] if owrt_info["trailer_len"] else owrt_data
     owrt_files = extract_jffs2_files(owrt_payload)
     if "vmlinux.lz" not in owrt_files:
         sys.exit(f"ERROR: vmlinux.lz not found in {args.openwrt} bootfs (found: {list(owrt_files.keys())})")
     vmlinux_lz = owrt_files["vmlinux.lz"]
     owrt_board = detect_openwrt_board(vmlinux_lz)
-    ubi_off = find_ubi_offset(owrt_payload)
+    try:
+        ubi_off = find_ubi_offset(owrt_payload)
+    except ValueError as exc:
+        sys.exit(f"ERROR: {exc}")
     ubi_data = owrt_payload[ubi_off:]
 
     oem_info = None
@@ -684,7 +712,8 @@ def main():
     flashtype = FLASHTYPE_NAND128
 
     if args.oem:
-        oem_data = open(args.oem, "rb").read()
+        with open(args.oem, "rb") as f:
+            oem_data = f.read()
         oem_info = parse_vzytoken(oem_data)
         if oem_info["format"] != "zyxel-ras":
             sys.exit(f"ERROR: {args.oem} does not have a valid BCM63138 Zyxel vZyToken trailer.")
@@ -693,7 +722,8 @@ def main():
         oem_product = oem_info["product"]
         flashtype = oem_info["flashtype"]
 
-        oem_files = extract_jffs2_files(oem_data)
+        oem_payload = oem_data[:-1024]
+        oem_files = extract_jffs2_files(oem_payload)
         cferam_names = sorted(k for k in oem_files if re.fullmatch(r"cferam\.\d{3}", k))
         if not cferam_names:
             sys.exit(f"ERROR: No cferam.XXX found in {args.oem} bootfs (found: {list(oem_files.keys())})")
@@ -701,7 +731,8 @@ def main():
         cferam_bin = oem_files[cferam_name]
         cferam_src_desc = f"Extracted {cferam_name} ({len(cferam_bin)} bytes) from OEM firmware"
     else:
-        cferam_bin = open(args.cferam, "rb").read()
+        with open(args.cferam, "rb") as f:
+            cferam_bin = f.read()
         if len(cferam_bin) < 65536:
             sys.exit(f"ERROR: {args.cferam} looks too small ({len(cferam_bin)} bytes) to be a valid BCM63138 cferam binary.")
         cferam_src_desc = f"Loaded {args.cferam} ({len(cferam_bin)} bytes)"
@@ -726,16 +757,17 @@ def main():
             )
 
     if oem_product in ("VMG8825-B50B", "VMG8828-B50B"):
-        detected_board = oem_product
+        confirmed_board = oem_product
     elif cferam_board:
-        detected_board = cferam_board
+        confirmed_board = cferam_board
     elif owrt_board:
-        detected_board = owrt_board
+        confirmed_board = owrt_board
     else:
-        detected_board = "VMG8825-B50B"
+        confirmed_board = None
+    detected_board = confirmed_board or "VMG8825-B50B"
 
     if args.brand == "vmg8828":
-        if detected_board == "VMG8825-B50B" and not args.product:
+        if confirmed_board == "VMG8825-B50B":
             sys.exit("ERROR: --brand vmg8828 cannot be used with VMG8825-B50B inputs.")
         product, fw_version, model_id = "VMG8828-B50B", "V5.17(ABRF.0)b9", "4556"
     elif args.brand == "wind3":
@@ -745,7 +777,7 @@ def main():
         else:
             product, fw_version, model_id = "VMG8825-B50B", "V5.17(ABLZ.9)C0", "4543"
     elif args.brand == "generic":
-        if detected_board == "VMG8828-B50B" and not (args.fw_version and args.model_id):
+        if confirmed_board == "VMG8828-B50B":
             sys.exit(
                 "ERROR: VMG8828-B50B has no generic ABNY/454A variant (all VMG8828-B50B units use ABRF / 4556, "
                 "even community nobrand builds). Use --brand auto or --brand vmg8828."
@@ -789,22 +821,25 @@ def main():
     print(f"[3/4] Extracted OpenWrt vmlinux.lz ({len(vmlinux_lz)} bytes) + UBI rootfs ({len(ubi_data)} bytes)")
 
     # Assemble fresh 8 MiB JFFS2 bootfs + UBI + Zyxel vZyToken
-    bootfs = make_jffs2_bootfs([
-        ("1-openwrt", b""),
-        ("cferam.000", cferam_bin),
-        ("vmlinux.lz", vmlinux_lz),
-    ])
-    merged = bootfs + ubi_data
-    trailer = build_vzytoken(
-        merged,
-        product=product,
-        fw_version=fw_version,
-        model_id=model_id,
-        flashtype=flashtype,
-        flags=0,
-        kernel_data=bootfs,
-        rootfs_data=ubi_data,
-    )
+    try:
+        bootfs = make_jffs2_bootfs([
+            ("1-openwrt", b""),
+            ("cferam.000", cferam_bin),
+            ("vmlinux.lz", vmlinux_lz),
+        ])
+        merged = bootfs + ubi_data
+        trailer = build_vzytoken(
+            merged,
+            product=product,
+            fw_version=fw_version,
+            model_id=model_id,
+            flashtype=flashtype,
+            flags=0,
+            kernel_data=bootfs,
+            rootfs_data=ubi_data,
+        )
+    except ValueError as exc:
+        sys.exit(f"ERROR: {exc}")
     with open(out_path, "wb") as f:
         f.write(merged)
         f.write(trailer)
