@@ -1,0 +1,10 @@
+{
+	"luci-mod-status-vmg8825": {
+		"description": "Grant access to BCM63138 hardware telemetry and offload status",
+		"read": {
+			"ubus": {
+				"vmg8825": [ "status" ]
+			}
+		}
+	}
+}

@@ -14,7 +14,13 @@ Central technical reference and implementation tracker for custom Linux 6.18 ker
 | **Custom LED Indicators & Thermal Alert** | [`scripts/vmg8825-leds`](../scripts/vmg8825-leds) (`/usr/bin/vmg8825-leds`) | **Live-Tested** | Presets (`default`, `wireguard`, `usb`) + cron-ready `thermal-check` reading `bcm63138_pvtmon` |
 | **50 MHz `periph_clk` Clocksource** | [`716-clocksource-bcm63138-periph-timer.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/716-clocksource-bcm63138-periph-timer.patch) | **Live-Tested** | Timer Channel 3 (`0xfffe8080`, 30-bit 50 MHz, rating 350); verified `0.00%` drift across dynamic frequency transitions |
 | **Dynamic `cpufreq` Scaling (`PLLARMC.MDIV`)** | [`717-clk-bcm63138-armpll-cpufreq.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/717-clk-bcm63138-armpll-cpufreq.patch) | **Live-Tested** | 3 dynamic OPPs (50% / 67% / 100% of boot clock, default `ondemand` governor); `global_timer` disabled in DT |
+| **Automatic Kernel Thermal Throttling** | `715` + `717` + `bcm63138.dtsi` + `config-6.18` | **Integrated** | `cpu-thermal` zone (`step_wise` governor): passive throttling at `75 °C` / `85 °C` (`5 °C` hysteresis) via `cpufreq` `cdev0`, critical shutdown at `105 °C` |
+| **Built-In LuCI Hardware & Offload Card** | `rpcd/vmg8825` + `15_vmg8825.js` | **Live-Tested** | Zero-package Status → Overview card showing live Die Temp, 1VD Core Voltage, CPU Freq/Governor/OC, Runner HW NAT flows, and Active NAND Bank |
+| **Dual-Bank Boot Inspector & Switcher** | [`scripts/vmg8825-bootbank`](../scripts/vmg8825-bootbank) (`/usr/bin/vmg8825-bootbank`) | **Live-Tested** | Read-only JFFS2 bank inspection (`status`) and wrap-safe `cferam.XXX` bank switcher (`switch [--dry-run] [--yes]`) |
+| **Hardware TRNG (`iproc-rng200`)** | `bcm63138.dtsi` (`rng@300`) + `CONFIG_HW_RANDOM_IPROC_RNG200` | **Live-Tested** | Active out of the box at `0xfffe8300` (`/dev/hwrng` feeding Linux CRNG) |
+| **Hardware Watchdog (`bcm7038-wdt`)** | `bcm63138.dtsi` (`watchdog@a8`) + `CONFIG_BCM7038_WDT` | **Live-Tested** | Active out of the box at `0xfffe80a8` (30 s timeout, fed every 5 s by `procd`) |
 | **SFP Cage SerDes Link** | `bcm63138` SerDes / `port@7` | **Planned (Deferred)** | I2C EEPROM/DOM probing (`kmod-sfp`) works; SerDes bring-up deferred until SFP transceiver hardware is available for testing |
+| **Broadcom SPU-M Crypto Offload** | `drivers/crypto/bcm/` | **Not Planned / Incompatible** | Requires `ARCH_BCM_IPROC` + FlexSparx `brcm,iproc-pdc-mbox` DMA (absent on BCM63138); ARM-optimized `AES`/`SHA-256`/`BLAKE2s` + `+40%` OC used instead |
 | **xDSL / VDSL2 Modem & VoIP FXS** | — | **Not Planned** | Closed-source proprietary Broadcom PHY/DSP stacks (unsupported across mainline OpenWrt) |
 
 ---
@@ -92,7 +98,24 @@ Quick CLI check:
 ```sh
 grep . /sys/class/hwmon/hwmon*/name /sys/class/hwmon/hwmon*/temp1_* /sys/class/hwmon/hwmon*/in0_*
 ```
-*(For live historical charts in LuCI and `sensors` CLI output, see [Section 6: LuCI Live Graphs](#6-luci-live-graphs-temperature-core-voltage--cpu-frequency).)*
+*(For the zero-package LuCI Overview card and optional historical `collectd` charts, see [Section 6: LuCI Hardware Card & Live Graphs](#6-luci-live-graphs-temperature-core-voltage--cpu-frequency).)*
+
+### Automatic Kernel Thermal Throttling (`cpu-thermal` + `cpufreq`)
+In addition to passive `hwmon` monitoring, the kernel binds `bcm63138_pvtmon` directly to Linux's thermal framework and `bcm63138-cpufreq` so the SoC automatically throttles itself if ambient temperatures or sustained workloads push the die hot:
+- **Thermal Sensor Registration (`715`):** `drivers/hwmon/bcm63138-pvtmon.c` registers a Device Tree thermal zone via `devm_thermal_of_zone_register()` (`bcm63138_pvtmon_thermal_get_temp()`, guarded by `CONFIG_THERMAL_OF`), while `CONFIG_THERMAL_HWMON=n` in `config-6.18` prevents duplicate `hwmon` sysfs entries.
+- **CPU Cooling Device (`717` + `config-6.18`):** `drivers/cpufreq/bcm63138-cpufreq.c` sets `CPUFREQ_IS_COOLING_DEV` on `bcm63138_cpufreq_driver.flags`, paired with `CONFIG_THERMAL=y`, `CONFIG_THERMAL_OF=y`, `CONFIG_THERMAL_DEFAULT_GOV_STEP_WISE=y`, `CONFIG_CPU_THERMAL=y`, and `CONFIG_CPU_FREQ_THERMAL=y` so `cpufreq` registers automatically as `cdev0` (`#cooling-cells = <2>` on `cpu0` / `cpu1`).
+- **Thermal Zone & Trip Points (`bcm63138.dtsi`, `/sys/class/thermal/thermal_zone0/`):**
+  - **Governor:** `step_wise` (`polling-delay = 2000 ms`, `polling-delay-passive = 250 ms`).
+  - **`passive_75` (`75 °C`, `5 °C` hysteresis):** Begins stepping `cpufreq` down automatically (`1400 → 933 → 700 MHz` on OC1400, `1250 → 833 → 625 MHz` on OC1250, or `1000 → 667 → 500 MHz` on stock).
+  - **`passive_85` (`85 °C`, `5 °C` hysteresis):** Enforces deeper passive throttling to hold die temperature well within safe limits.
+  - **`critical_105` (`105 °C`, `2 °C` hysteresis):** Triggers an orderly kernel thermal shutdown (`CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS=0`) with generous headroom below the hardware `118.5 °C` warning / `133.2 °C` reset thresholds.
+
+Quick CLI verification:
+```sh
+grep . /sys/class/thermal/thermal_zone0/type /sys/class/thermal/thermal_zone0/policy \
+  /sys/class/thermal/thermal_zone0/temp /sys/class/thermal/thermal_zone0/trip_point_*_temp \
+  /sys/class/thermal/cooling_device0/type /sys/class/thermal/cooling_device0/cur_state
+```
 
 ---
 
@@ -200,6 +223,13 @@ Then reload cron:
 
 ## 6. LuCI Live Graphs (Temperature, Core Voltage & CPU Frequency)
 
+### Built-In Status → Overview Card (Zero Extra Packages)
+Every image ships with a lightweight, zero-dependency **"BCM63138 Hardware & Offload"** card built directly into **LuCI → Status → Overview**:
+- **Backend (`rpcd`):** `openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/libexec/rpcd/vmg8825` (installed at `/usr/libexec/rpcd/vmg8825`) exposes `ubus call vmg8825 status` returning live `temp_mc`, `core_mv`, `cpu_cur_khz`/`cpu_max_khz`/`cpu_min_khz`, `governor`, `oc_profile`, `hwnat_enabled`/`hwnat_active`/`hwnat_added`/`hwnat_errors`, and `active_bank`/`active_cferam`.
+- **ACL:** `openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/share/rpcd/acl.d/luci-mod-status-vmg8825.json` grants read-only access to `ubus: { "vmg8825": ["status"] }`.
+- **Frontend View:** `openwrt-overlay/target/linux/bcm63xx_arm/base-files/www/luci-static/resources/view/status/include/15_vmg8825.js` renders live **SoC Die Temperature**, **Core Voltage (1VD)**, **CPU Frequency / Governor / OC Profile**, **Broadcom Runner HW NAT** flow counters, and **Active NAND Bank** out of the box with no extra packages required.
+
+### Optional Historical Graphs (LuCI Statistics / `collectd`)
 Because `bcm63138_pvtmon` registers as a standard Linux `hwmon` device (`/sys/class/hwmon/hwmon0/`) and `bcm63138-cpufreq` registers standard `cpufreq` sysfs nodes, OpenWrt's official **LuCI Statistics** plugin graphs all three natively (storing RRD data in `/tmp/rrd` in RAM for zero SLC NAND wear):
 
 ```sh
@@ -225,7 +255,27 @@ SoC Die:      +48.4°C  (high = +118.5°C, crit = +133.2°C)
 
 ---
 
-## 7. Related Documentation
+## 7. Hardware TRNG, Hardware Watchdog & Crypto Offload Audit
+
+### Active Out of the Box
+- **Hardware TRNG (`iproc-rng200`):** Enabled in `bcm63138.dtsi` (`rng@300` at `0xfffe8300`, `compatible = "brcm,iproc-rng200"`) and `config-6.18` (`CONFIG_HW_RANDOM_IPROC_RNG200=y`). Exposes `/dev/hwrng` (`rng_current = iproc-rng200`) and seeds Linux's kernel CRNG automatically at boot.
+- **Hardware Watchdog (`bcm7038-wdt`):** Enabled in `bcm63138.dtsi` (`watchdog@a8` at `0xfffe80a8`, `compatible = "brcm,bcm6345-wdt"`) and `config-6.18` (`CONFIG_BCM7038_WDT=y`). Exposes `/dev/watchdog` and `/dev/watchdog0` with a **30 s timeout** fed every **5 s** by `procd` (verify live via `ubus call system watchdog`), automatically recovering the router on any hard lockup.
+
+### Not Planned / Incompatible: Broadcom SPU-M Hardware Crypto
+Mainline Linux's Broadcom SPU-M crypto driver (`drivers/crypto/bcm/`, `CONFIG_CRYPTO_DEV_BCM_SPU`) is **hardware-incompatible** with BCM63138:
+- `CONFIG_CRYPTO_DEV_BCM_SPU` requires `ARCH_BCM_IPROC && MAILBOX` (BCM63138 is `ARCH_BCMBCA`).
+- The driver and binding (`brcm,spum-crypto.yaml`) require FlexSparx PDC/FA2 mailbox DMA (`brcm,iproc-pdc-mbox` / `brcm,iproc-fa2-mbox`), which BCM63138 lacks (BCM63138's legacy SPU-C block uses out-of-tree BCA SDK DMA).
+- Instead, this port uses mainline ARM-optimized crypto (`CONFIG_CRYPTO_AES_ARM=y`, `CONFIG_CRYPTO_LIB_SHA256_ARCH=y`, `CONFIG_CRYPTO_LIB_BLAKE2S_ARCH=y`) together with optional `+40%` CPU overclocking (up to **260.8 Mbps** WireGuard and **208.8 Mbps** OpenVPN DCO).
+
+---
+
+## 8. Dual-Bank Boot Inspector & Switcher (`vmg8825-bootbank`)
+
+The POSIX `sh` utility [`scripts/vmg8825-bootbank`](../scripts/vmg8825-bootbank) (installed on the router at `/usr/bin/vmg8825-bootbank`) provides read-only inspection of both Broadcom CFE-ROM NAND banks (`vmg8825-bootbank status`) and a wrap-safe bank switcher (`vmg8825-bootbank switch [--dry-run] [--yes]`) that verifies `cferam.XXX` and `vmlinux.lz` before any NAND write. See [docs/TINKERING_AND_HARDWARE.md](TINKERING_AND_HARDWARE.md#e-dual-bank-boot-inspector--switcher-vmg8825-bootbank) for full CLI usage and examples.
+
+---
+
+## 9. Related Documentation
 
 - **[docs/OVERCLOCKING.md](OVERCLOCKING.md)** — Full overclocking workflow, silicon lottery testing (`bcm63138_oc.c`), and Reset-button recovery.
 - **[docs/TINKERING_AND_HARDWARE.md](TINKERING_AND_HARDWARE.md)** — NAND MTD layout, CFE serial console, PCIe/DSA/SFP/GPIO map, and `vmg8825-diag`.

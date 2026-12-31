@@ -4,14 +4,15 @@ Subject: [PATCH] hwmon: add Broadcom BCM63138/BCM63136 PVTMON driver
 Add a hardware monitoring driver for the Broadcom BCM63138/BCM63136
 Process Monitor APVTMON block (0x80480100), exposing SoC die temperature
 (temp1_input, temp1_max, temp1_crit) and 1VD core rail voltage (in0_input)
-through the standard Linux hwmon sysfs interface.
+through the standard Linux hwmon sysfs interface, and optionally
+registering an OF thermal zone for automatic thermal throttling.
 
 Signed-off-by: 4d000 <4d000@users.noreply.github.com>
 ---
 diff -Nru a/drivers/hwmon/bcm63138-pvtmon.c b/drivers/hwmon/bcm63138-pvtmon.c
 --- a/drivers/hwmon/bcm63138-pvtmon.c
 +++ b/drivers/hwmon/bcm63138-pvtmon.c
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,327 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Broadcom BCM63138/BCM63136 PVTMON hardware monitoring driver
@@ -29,6 +30,7 @@ diff -Nru a/drivers/hwmon/bcm63138-pvtmon.c b/drivers/hwmon/bcm63138-pvtmon.c
 +#include <linux/mutex.h>
 +#include <linux/of.h>
 +#include <linux/platform_device.h>
++#include <linux/thermal.h>
 +
 +#define PVTMON_CONTROL			0x00
 +#define PVTMON_CFG_LO			0x08
@@ -265,6 +267,25 @@ diff -Nru a/drivers/hwmon/bcm63138-pvtmon.c b/drivers/hwmon/bcm63138-pvtmon.c
 +	.info = bcm63138_pvtmon_info,
 +};
 +
++static int bcm63138_pvtmon_thermal_get_temp(struct thermal_zone_device *tz,
++					    int *temp)
++{
++	struct bcm63138_pvtmon *priv = thermal_zone_device_priv(tz);
++	u32 adc;
++	int ret;
++
++	ret = bcm63138_pvtmon_sample(priv, PVTMON_SEL_TEMP, &adc);
++	if (ret)
++		return ret;
++
++	*temp = (int)bcm63138_pvtmon_adc_to_mc(adc);
++	return 0;
++}
++
++static const struct thermal_zone_device_ops bcm63138_pvtmon_thermal_ops = {
++	.get_temp = bcm63138_pvtmon_thermal_get_temp,
++};
++
 +static int bcm63138_pvtmon_probe(struct platform_device *pdev)
 +{
 +	struct device *dev = &pdev->dev;
@@ -285,7 +306,20 @@ diff -Nru a/drivers/hwmon/bcm63138-pvtmon.c b/drivers/hwmon/bcm63138-pvtmon.c
 +							 priv,
 +							 &bcm63138_pvtmon_chip_info,
 +							 NULL);
-+	return PTR_ERR_OR_ZERO(hwmon_dev);
++	if (IS_ERR(hwmon_dev))
++		return PTR_ERR(hwmon_dev);
++
++	if (IS_ENABLED(CONFIG_THERMAL_OF)) {
++		struct thermal_zone_device *tz;
++
++		tz = devm_thermal_of_zone_register(dev, 0, priv,
++						   &bcm63138_pvtmon_thermal_ops);
++		if (IS_ERR(tz) && PTR_ERR(tz) != -ENODEV)
++			dev_warn(dev, "failed to register thermal zone: %pe\n",
++				 tz);
++	}
++
++	return 0;
 +}
 +
 +static const struct of_device_id bcm63138_pvtmon_of_match[] = {

@@ -34,14 +34,17 @@ jobs:
         run: |
           bash -n build.sh scripts/vmg8825_ssh_backup_and_install.sh
           sh -n \
+            scripts/vmg8825-bootbank \
             scripts/vmg8825-diag \
             scripts/vmg8825-extract-wifi-fw \
             scripts/vmg8825-leds \
             scripts/vmg8825-upgrade \
+            openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-bootbank \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-diag \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-extract-wifi-fw \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-leds \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-upgrade \
+            openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/libexec/rpcd/vmg8825 \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/board.d/01_leds \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/board.d/02_network \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/hotplug.d/ieee80211/05-fix-wifi-mac \
@@ -60,10 +63,13 @@ jobs:
             build.sh \
             scripts/vmg8825_ssh_backup_and_install.sh
           shellcheck -s sh -S warning -e SC1091,SC2034,SC3043 \
+            scripts/vmg8825-bootbank \
             scripts/vmg8825-diag \
             scripts/vmg8825-extract-wifi-fw \
             scripts/vmg8825-leds \
             scripts/vmg8825-upgrade \
+            openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-bootbank \
+            openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/libexec/rpcd/vmg8825 \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/board.d/01_leds \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/board.d/02_network \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/hotplug.d/ieee80211/05-fix-wifi-mac \
@@ -79,9 +85,9 @@ jobs:
       - name: Run offline Python unit tests
         run: python3 -m unittest discover -s tests -v
 
-      - name: Verify mirrored scripts and executable bits
+      - name: Verify mirrored scripts, executable bits, and JSON
         run: |
-          for name in vmg8825-diag vmg8825-extract-wifi-fw vmg8825-leds vmg8825-upgrade; do
+          for name in vmg8825-bootbank vmg8825-diag vmg8825-extract-wifi-fw vmg8825-leds vmg8825-upgrade; do
             cmp -s "scripts/$name" "openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/$name"
             test -x "scripts/$name"
             test -x "openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/$name"
@@ -95,6 +101,7 @@ jobs:
             scripts/vmg8825_mrd_info.py \
             scripts/vmg8825_ssh_backup_and_install.sh \
             scripts/vmg8828_calibration.py \
+            openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/libexec/rpcd/vmg8825 \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/hotplug.d/ieee80211/05-fix-wifi-mac \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/hotplug.d/iface/99-vmg8825-rps \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/hotplug.d/net/99-vmg8825-rps \
@@ -102,6 +109,7 @@ jobs:
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/init.d/vmg8828-wifi-reprobe; do
             test -x "$f"
           done
+          python3 -m json.tool openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/share/rpcd/acl.d/luci-mod-status-vmg8825.json >/dev/null
 
       - name: Check internal Markdown links and anchors
         run: |

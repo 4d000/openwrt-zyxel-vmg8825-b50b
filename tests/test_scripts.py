@@ -4,7 +4,9 @@
 """Offline deterministic unit tests for Zyxel VMG8825-B50B / VMG8828-B50B Python tools."""
 
 import importlib.util
+import json
 import lzma
+import os
 import struct
 import subprocess
 import sys
@@ -568,6 +570,216 @@ class TestShellScripts(unittest.TestCase):
         )
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("not readable", r.stderr)
+
+    def test_rpcd_vmg8825_status_and_fallbacks(self):
+        rpcd_script = REPO_ROOT / "openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/libexec/rpcd/vmg8825"
+        acl_file = REPO_ROOT / "openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/share/rpcd/acl.d/luci-mod-status-vmg8825.json"
+        self.assertTrue(os.access(rpcd_script, os.X_OK))
+
+        acl_data = json.loads(acl_file.read_text(encoding="utf-8"))
+        self.assertIn("luci-mod-status-vmg8825", acl_data)
+        self.assertEqual(
+            acl_data["luci-mod-status-vmg8825"]["read"]["ubus"]["vmg8825"],
+            ["status"],
+        )
+
+        # 1. rpcd list
+        r = subprocess.run([str(rpcd_script), "list"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"status": {}})
+
+        # 2. Full mocked sysfs/debugfs/dmesg (OC 1400, HW NAT active, bank 1 wins)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            hwmon = td / "hwmon"
+            (hwmon / "hwmon0").mkdir(parents=True)
+            (hwmon / "hwmon0/name").write_text("bcm63138_pvtmon\n", encoding="utf-8")
+            (hwmon / "hwmon0/temp1_input").write_text("48871\n", encoding="utf-8")
+            (hwmon / "hwmon0/in0_input").write_text("1014\n", encoding="utf-8")
+
+            cpufreq = td / "cpufreq"
+            cpufreq.mkdir()
+            (cpufreq / "scaling_cur_freq").write_text("933333\n", encoding="utf-8")
+            (cpufreq / "scaling_max_freq").write_text("1400000\n", encoding="utf-8")
+            (cpufreq / "cpuinfo_max_freq").write_text("1400000\n", encoding="utf-8")
+            (cpufreq / "scaling_min_freq").write_text("700000\n", encoding="utf-8")
+            (cpufreq / "scaling_governor").write_text("ondemand\n", encoding="utf-8")
+
+            hwnat = td / "hwnat"
+            hwnat.write_text(
+                "BCM63138 Runner Hardware NAT Offload (TC_SETUP_FT)\n"
+                "conduit: eth0 (hw_tc=1)\n"
+                "active_flows: 12  added: 345  deleted: 333\n"
+                "rejected_non_sf2: 1  rejected_unsupported: 2  hw_errors: 0\n",
+                encoding="utf-8",
+            )
+
+            dmesg = td / "dmesg"
+            dmesg.write_text(
+                "[    1.500000] ofpart_bcm4908: bank 1 @0x20000 cferam=021\n"
+                "[    2.870000] ofpart_bcm4908: bank 2 @0xbc00000 cferam=006\n",
+                encoding="utf-8",
+            )
+
+            env = {
+                "PATH": "/usr/bin:/bin",
+                "VMG8825_HWMON_DIR": str(hwmon),
+                "VMG8825_THERMAL_DIR": str(td / "thermal"),
+                "VMG8825_CPUFREQ_DIR": str(cpufreq),
+                "VMG8825_HWNAT_FILE": str(hwnat),
+                "VMG8825_DMESG_FILE": str(dmesg),
+                "VMG8825_DT_OC_FILE": str(td / "no_dt"),
+                "VMG8825_UCI_HWNAT": "1",
+            }
+            r = subprocess.run([str(rpcd_script), "call", "status"], input="{}", env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            st = json.loads(r.stdout)
+            self.assertEqual(st["temp_mc"], 48871)
+            self.assertEqual(st["core_mv"], 1014)
+            self.assertEqual(st["cpu_cur_khz"], 933333)
+            self.assertEqual(st["cpu_max_khz"], 1400000)
+            self.assertEqual(st["cpu_min_khz"], 700000)
+            self.assertEqual(st["governor"], "ondemand")
+            self.assertEqual(st["oc_profile"], "1400")
+            self.assertIs(st["hwnat_enabled"], True)
+            self.assertEqual(st["hwnat_active"], 12)
+            self.assertEqual(st["hwnat_added"], 345)
+            self.assertEqual(st["hwnat_errors"], 0)
+            self.assertEqual(st["active_bank"], 1)
+            self.assertEqual(st["active_cferam"], "cferam.021")
+
+            # 3. Wrap-around in dmesg (bank 2 cferam=000 beats bank 1 cferam=999) + thermal_zone0 fallback
+            dmesg.write_text(
+                "[    1.500000] ofpart_bcm4908: bank 1 @0x20000 cferam=999\n"
+                "[    2.870000] ofpart_bcm4908: bank 2 @0xbc00000 cferam=000\n",
+                encoding="utf-8",
+            )
+            tz0 = td / "thermal/thermal_zone0"
+            tz0.mkdir(parents=True)
+            (tz0 / "temp").write_text("51200\n", encoding="utf-8")
+            env_fallback = {
+                "PATH": "/usr/bin:/bin",
+                "VMG8825_HWMON_DIR": str(td / "empty_hwmon"),
+                "VMG8825_THERMAL_DIR": str(td / "thermal"),
+                "VMG8825_CPUFREQ_DIR": str(td / "empty_cpufreq"),
+                "VMG8825_HWNAT_FILE": str(td / "no_hwnat"),
+                "VMG8825_DMESG_FILE": str(dmesg),
+                "VMG8825_DT_OC_FILE": str(td / "no_dt"),
+                "VMG8825_UCI_HWNAT": "0",
+            }
+            r = subprocess.run([str(rpcd_script), "call", "status"], input="{}", env=env_fallback, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            st2 = json.loads(r.stdout)
+            self.assertEqual(st2["temp_mc"], 51200)
+            self.assertIsNone(st2["core_mv"])
+            self.assertIsNone(st2["cpu_cur_khz"])
+            self.assertIsNone(st2["oc_profile"])
+            self.assertIs(st2["hwnat_enabled"], False)
+            self.assertIsNone(st2["hwnat_active"])
+            self.assertEqual(st2["active_bank"], 2)
+            self.assertEqual(st2["active_cferam"], "cferam.000")
+
+    def test_vmg8825_bootbank_cli_wrap_and_safety(self):
+        script = REPO_ROOT / "scripts/vmg8825-bootbank"
+        mirror = REPO_ROOT / "openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-bootbank"
+        self.assertTrue(os.access(script, os.X_OK))
+        self.assertTrue(os.access(mirror, os.X_OK))
+        self.assertEqual(script.read_bytes(), mirror.read_bytes())
+
+        # 1. --help
+        r = subprocess.run([str(script), "--help"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("vmg8825-bootbank switch [--dry-run] [--yes]", r.stdout)
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            act = td / "act"
+            bak = td / "bak"
+            act.mkdir()
+            bak.mkdir()
+            dmesg = td / "dmesg"
+            dmesg.write_text(
+                "[    1.500000] ofpart_bcm4908: bank 1 @0x20000 cferam=021\n"
+                "[    2.870000] ofpart_bcm4908: bank 2 @0xbc00000 cferam=006\n",
+                encoding="utf-8",
+            )
+            (act / "1-openwrt").write_bytes(b"")
+            (act / "cferam.021").write_bytes(b"CFE")
+            (act / "vmlinux.lz").write_bytes(b"KRN")
+            (bak / "963138.dtb").write_bytes(b"DTB")
+            (bak / "cferam.006").write_bytes(b"CFE")
+            (bak / "vmlinux.lz").write_bytes(b"OEMKRN")
+
+            env = {
+                "PATH": "/usr/bin:/bin",
+                "VMG8825_ACTIVE_DIR": str(act),
+                "VMG8825_BACKUP_DIR": str(bak),
+                "VMG8825_DMESG_FILE": str(dmesg),
+                "VMG8825_CPUFREQ_DIR": str(td / "no_cpufreq"),
+                "VMG8825_DT_OC_FILE": str(td / "no_dt"),
+            }
+
+            # 2. status detects OpenWrt active + Zyxel OEM backup
+            r = subprocess.run([str(script), "status"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Active bank (Bank 1):", r.stdout)
+            self.assertIn("OS        : OpenWrt", r.stdout)
+            self.assertIn("cferam    : cferam.021", r.stdout)
+            self.assertIn("Backup bank (Bank 2):", r.stdout)
+            self.assertIn("OS        : Zyxel OEM", r.stdout)
+            self.assertIn("cferam    : cferam.006", r.stdout)
+
+            # 3. switch --dry-run computes cferam.022 and does not modify backup dir
+            r = subprocess.run([str(script), "switch", "--dry-run"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("cferam.006) -> cferam.022", r.stdout)
+            self.assertIn("[dry-run]", r.stdout)
+            self.assertTrue((bak / "cferam.006").exists())
+            self.assertFalse((bak / "cferam.022").exists())
+
+            # 4. non-interactive switch without --yes refuses safely
+            r = subprocess.run(
+                [str(script), "switch"],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("--yes", r.stderr)
+            self.assertTrue((bak / "cferam.006").exists())
+
+            # 5. wrap-around: active cferam.999 -> target cferam.000
+            (act / "cferam.021").unlink()
+            (act / "cferam.999").write_bytes(b"CFE")
+            r = subprocess.run([str(script), "switch", "--dry-run"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("cferam.006) -> cferam.000", r.stdout)
+
+            # 6. post-wrap: active cferam.000, backup cferam.999 -> target cferam.001
+            (act / "cferam.999").unlink()
+            (act / "cferam.000").write_bytes(b"CFE")
+            (bak / "cferam.006").unlink()
+            (bak / "cferam.999").write_bytes(b"CFE")
+            r = subprocess.run([str(script), "switch", "--dry-run"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("cferam.999) -> cferam.001", r.stdout)
+
+            # 7. switch --yes renames in mock backup dir, then second run is a safe no-op
+            r = subprocess.run([str(script), "switch", "--yes"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue((bak / "cferam.001").exists())
+            self.assertFalse((bak / "cferam.999").exists())
+
+            r = subprocess.run([str(script), "switch", "--dry-run"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("already has winning cferam.001", r.stdout)
+
+            # 8. refuses to switch if backup bank is missing vmlinux.lz
+            (bak / "vmlinux.lz").unlink()
+            r = subprocess.run([str(script), "switch", "--dry-run"], env=env, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("missing vmlinux.lz", r.stderr)
 
 
 if __name__ == "__main__":

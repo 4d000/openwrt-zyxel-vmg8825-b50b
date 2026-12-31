@@ -1,0 +1,464 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 4d000
+#
+# Zyxel VMG8825-B50B / VMG8828-B50B Dual-Bank NAND Inspector & Safe Switcher
+# Inspects both Broadcom CFE-ROM firmware banks (active + backup) read-only and
+# safely switches the next-boot bank by updating the backup bank's cferam.XXX
+# sequence number under Broadcom CFE-ROM's exact comparison rule.
+
+set -eu
+
+MTD_FILE="${VMG8825_MTD_FILE:-/proc/mtd}"
+DMESG_FILE="${VMG8825_DMESG_FILE:-}"
+ACTIVE_DIR_OVERRIDE="${VMG8825_ACTIVE_DIR:-}"
+BACKUP_DIR_OVERRIDE="${VMG8825_BACKUP_DIR:-}"
+DT_OC_FILE="${VMG8825_DT_OC_FILE:-/proc/device-tree/axi@80000000/armpll@20000/brcm,arm-target-mhz}"
+CPUFREQ_DIR="${VMG8825_CPUFREQ_DIR:-/sys/devices/system/cpu/cpu0/cpufreq}"
+
+MNT_ACTIVE=""
+MNT_BACKUP=""
+MNT_SWITCH=""
+
+cleanup() {
+	for d in "$MNT_SWITCH" "$MNT_BACKUP" "$MNT_ACTIVE"; do
+		[ -n "$d" ] || continue
+		umount "$d" 2>/dev/null || true
+		rmdir "$d" 2>/dev/null || true
+	done
+}
+trap cleanup EXIT INT TERM
+
+usage() {
+	cat <<'EOF'
+Usage:
+  vmg8825-bootbank [status]                 Inspect active & backup NAND banks (read-only)
+  vmg8825-bootbank switch [--dry-run] [--yes]
+                                            Switch CFE-ROM next-boot bank to backup bank
+  vmg8825-bootbank --help                   Show this help
+
+Options for switch:
+  --dry-run   Inspect both banks and print the exact cferam.XXX rename without writing NAND
+  --yes       Skip interactive confirmation prompt and perform the switch immediately
+
+Safety guarantees:
+  - 'status' and 'switch --dry-run' NEVER write to NAND (read-only mounts only).
+  - 'switch' verifies the backup bank contains BOTH a non-empty cferam.XXX AND vmlinux.lz
+    before touching NAND, and uses Broadcom CFE-ROM's exact wrap-safe sequence rule
+    (999 -> 000, otherwise active + 1).
+EOF
+}
+
+is_uint() {
+	case "${1:-}" in
+		''|*[!0-9]*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+
+strip_leading_zeros() {
+	printf '%s' "$1" | sed 's/^0*\([0-9]\)/\1/'
+}
+
+# Returns 0 if candidate ($1) beats reference ($2) under Broadcom CFE-ROM's
+# exact comparison rule: unsigned > except (0, 999) wrap where 0 beats 999.
+cferam_beats() {
+	cand=$(strip_leading_zeros "$1")
+	ref=$(strip_leading_zeros "$2")
+	if [ "$cand" -eq 0 ] && [ "$ref" -eq 999 ]; then
+		return 0
+	fi
+	if [ "$cand" -eq 999 ] && [ "$ref" -eq 0 ]; then
+		return 1
+	fi
+	[ "$cand" -gt "$ref" ]
+}
+
+# Compute the exact winning cferam.YYY for the backup bank given active bank's
+# numeric cferam index ($1). Prints "cferam.YYY".
+calc_winning_cferam() {
+	act=$(strip_leading_zeros "$1")
+	if [ "$act" -eq 999 ]; then
+		next=0
+	else
+		next=$((act + 1))
+	fi
+	printf 'cferam.%03d' "$next"
+}
+
+find_mtd_idx() {
+	part="$1"
+	[ -r "$MTD_FILE" ] || return 1
+	awk -F: -v p="\"$part\"" '$0 ~ p"$" { sub(/^mtd/, "", $1); print $1; exit }' "$MTD_FILE"
+}
+
+has_jffs2_magic() {
+	dev="$1"
+	[ -r "$dev" ] || return 1
+	magic=$(dd if="$dev" bs=1 count=2 2>/dev/null | hexdump -v -e '1/2 "%04x"' || true)
+	[ "$magic" = "1985" ]
+}
+
+detect_os_in_dir() {
+	dir="$1"
+	if [ -e "$dir/1-openwrt" ]; then
+		echo "OpenWrt"
+	elif [ -e "$dir/963138.dtb" ] || [ -d "$dir/webs" ] || [ -d "$dir/etc/zyxel" ]; then
+		echo "Zyxel OEM"
+	elif [ -s "$dir/vmlinux.lz" ]; then
+		echo "Unknown (bootable)"
+	else
+		echo "Empty/Unknown"
+	fi
+}
+
+find_cferam_in_dir() {
+	dir="$1"
+	best=""
+	for f in "$dir"/cferam.[0-9][0-9][0-9]; do
+		[ -s "$f" ] || continue
+		base="${f##*/}"
+		if [ -z "$best" ]; then
+			best="$base"
+		else
+			if cferam_beats "${base#cferam.}" "${best#cferam.}"; then
+				best="$base"
+			fi
+		fi
+	done
+	printf '%s' "$best"
+}
+
+detect_oc_profile() {
+	if [ -r "$CPUFREQ_DIR/cpuinfo_max_freq" ]; then
+		khz=$(cat "$CPUFREQ_DIR/cpuinfo_max_freq" 2>/dev/null || true)
+		if is_uint "$khz" && [ "$khz" -gt 0 ]; then
+			if [ "$khz" -le 1000000 ]; then
+				echo "stock (1000 MHz)"
+			else
+				echo "OC $((khz / 1000)) MHz"
+			fi
+			return 0
+		fi
+	fi
+	if [ -r "$DT_OC_FILE" ]; then
+		mhz=$(hexdump -v -e '4/1 "%u "' "$DT_OC_FILE" 2>/dev/null | awk 'NF>=4 {print $1*16777216 + $2*65536 + $3*256 + $4; exit}')
+		if is_uint "$mhz" && [ "$mhz" -gt 0 ]; then
+			if [ "$mhz" -le 1000 ]; then
+				echo "stock (${mhz} MHz)"
+			else
+				echo "OC ${mhz} MHz"
+			fi
+			return 0
+		fi
+	fi
+	echo "unknown"
+}
+
+read_dmesg_banks() {
+	DMESG_B1=""
+	DMESG_B2=""
+	ACTIVE_BANK_NUM=""
+	BACKUP_BANK_NUM=""
+
+	if [ -n "$DMESG_FILE" ]; then
+		[ -r "$DMESG_FILE" ] || return 0
+		lines=$(grep 'ofpart_bcm4908: bank ' "$DMESG_FILE" 2>/dev/null || true)
+	else
+		lines=$(dmesg 2>/dev/null | grep 'ofpart_bcm4908: bank ' || true)
+	fi
+
+	[ -n "$lines" ] || return 0
+
+	parsed=$(printf '%s\n' "$lines" | awk '
+		/ofpart_bcm4908: bank 1 / {
+			for (i = 1; i <= NF; i++) {
+				if ($i ~ /^cferam=[0-9][0-9][0-9]$/) b1 = substr($i, 8)
+			}
+		}
+		/ofpart_bcm4908: bank 2 / {
+			for (i = 1; i <= NF; i++) {
+				if ($i ~ /^cferam=[0-9][0-9][0-9]$/) b2 = substr($i, 8)
+			}
+		}
+		END {
+			printf "%s %s\n", (b1 != "" ? b1 : "-"), (b2 != "" ? b2 : "-")
+		}
+	')
+	set -- $parsed
+	[ "${1:-}" != "-" ] && DMESG_B1="${1:-}"
+	[ "${2:-}" != "-" ] && DMESG_B2="${2:-}"
+
+	if [ -n "$DMESG_B1" ] && [ -z "$DMESG_B2" ]; then
+		ACTIVE_BANK_NUM=1
+		BACKUP_BANK_NUM=2
+	elif [ -z "$DMESG_B1" ] && [ -n "$DMESG_B2" ]; then
+		ACTIVE_BANK_NUM=2
+		BACKUP_BANK_NUM=1
+	elif [ -n "$DMESG_B1" ] && [ -n "$DMESG_B2" ]; then
+		if cferam_beats "$DMESG_B2" "$DMESG_B1"; then
+			ACTIVE_BANK_NUM=2
+			BACKUP_BANK_NUM=1
+		else
+			ACTIVE_BANK_NUM=1
+			BACKUP_BANK_NUM=2
+		fi
+	fi
+}
+
+mount_bank_ro() {
+	part="$1"
+	idx="$2"
+	mnt="$3"
+	if ! has_jffs2_magic "/dev/mtd$idx"; then
+		return 1
+	fi
+	mount -t jffs2 -o ro "/dev/mtdblock$idx" "$mnt" 2>/dev/null || \
+		mount -t jffs2 -o ro "mtd:$part" "$mnt" 2>/dev/null
+}
+
+inspect_banks() {
+	ACT_PART=""
+	ACT_IDX=""
+	BAK_PART="firmware_backup"
+	BAK_IDX=""
+
+	ACT_OS="Empty/Unknown"
+	ACT_CFERAM=""
+	ACT_HAS_KERNEL=0
+
+	BAK_OS="Empty/Unknown"
+	BAK_CFERAM=""
+	BAK_HAS_KERNEL=0
+
+	read_dmesg_banks
+
+	if [ -n "$ACTIVE_DIR_OVERRIDE" ]; then
+		ACT_PART="mock-active"
+		ACT_OS=$(detect_os_in_dir "$ACTIVE_DIR_OVERRIDE")
+		ACT_CFERAM=$(find_cferam_in_dir "$ACTIVE_DIR_OVERRIDE")
+		if [ -s "$ACTIVE_DIR_OVERRIDE/vmlinux.lz" ]; then
+			ACT_HAS_KERNEL=1
+		fi
+	else
+		ACT_IDX=$(find_mtd_idx "bootfs" || true)
+		if [ -n "$ACT_IDX" ]; then
+			ACT_PART="bootfs"
+		else
+			ACT_IDX=$(find_mtd_idx "firmware" || true)
+			if [ -n "$ACT_IDX" ]; then
+				ACT_PART="firmware"
+			fi
+		fi
+		if [ -n "$ACT_IDX" ]; then
+			MNT_ACTIVE=$(mktemp -d /tmp/vmg8825-act.XXXXXX)
+			if mount_bank_ro "$ACT_PART" "$ACT_IDX" "$MNT_ACTIVE"; then
+				ACT_OS=$(detect_os_in_dir "$MNT_ACTIVE")
+				ACT_CFERAM=$(find_cferam_in_dir "$MNT_ACTIVE")
+				if [ -s "$MNT_ACTIVE/vmlinux.lz" ]; then
+					ACT_HAS_KERNEL=1
+				fi
+				umount "$MNT_ACTIVE" 2>/dev/null || true
+			fi
+			rmdir "$MNT_ACTIVE" 2>/dev/null || true
+			MNT_ACTIVE=""
+		fi
+	fi
+
+	if [ -n "$BACKUP_DIR_OVERRIDE" ]; then
+		BAK_PART="mock-backup"
+		BAK_OS=$(detect_os_in_dir "$BACKUP_DIR_OVERRIDE")
+		BAK_CFERAM=$(find_cferam_in_dir "$BACKUP_DIR_OVERRIDE")
+		if [ -s "$BACKUP_DIR_OVERRIDE/vmlinux.lz" ]; then
+			BAK_HAS_KERNEL=1
+		fi
+	else
+		BAK_IDX=$(find_mtd_idx "firmware_backup" || true)
+		if [ -n "$BAK_IDX" ]; then
+			MNT_BACKUP=$(mktemp -d /tmp/vmg8825-bak.XXXXXX)
+			if mount_bank_ro "$BAK_PART" "$BAK_IDX" "$MNT_BACKUP"; then
+				BAK_OS=$(detect_os_in_dir "$MNT_BACKUP")
+				BAK_CFERAM=$(find_cferam_in_dir "$MNT_BACKUP")
+				if [ -s "$MNT_BACKUP/vmlinux.lz" ]; then
+					BAK_HAS_KERNEL=1
+				fi
+				umount "$MNT_BACKUP" 2>/dev/null || true
+			fi
+			rmdir "$MNT_BACKUP" 2>/dev/null || true
+			MNT_BACKUP=""
+		fi
+	fi
+}
+
+cmd_status() {
+	inspect_banks
+
+	act_label="Active bank"
+	bak_label="Backup bank"
+	[ -n "$ACTIVE_BANK_NUM" ] && act_label="Active bank (Bank $ACTIVE_BANK_NUM)"
+	[ -n "$BACKUP_BANK_NUM" ] && bak_label="Backup bank (Bank $BACKUP_BANK_NUM)"
+
+	act_mtd="${ACT_PART:-none}${ACT_IDX:+ (mtd$ACT_IDX)}"
+	bak_mtd="${BAK_PART:-none}${BAK_IDX:+ (mtd$BAK_IDX)}"
+
+	echo "=== Zyxel VMG8825/VMG8828 Dual-Bank NAND Status ==="
+	echo "Kernel     : $(uname -r 2>/dev/null || echo unknown)"
+	echo "OC Profile : $(detect_oc_profile)"
+	echo ""
+	echo "${act_label}:"
+	echo "  Partition : ${act_mtd}"
+	echo "  OS        : ${ACT_OS}"
+	echo "  cferam    : ${ACT_CFERAM:-none}"
+	echo "  vmlinux   : $([ "$ACT_HAS_KERNEL" = "1" ] && echo "present" || echo "missing")"
+	echo ""
+	echo "${bak_label}:"
+	echo "  Partition : ${bak_mtd}"
+	echo "  OS        : ${BAK_OS}"
+	echo "  cferam    : ${BAK_CFERAM:-none}"
+	echo "  vmlinux   : $([ "$BAK_HAS_KERNEL" = "1" ] && echo "present" || echo "missing")"
+
+	if [ -n "$ACT_CFERAM" ] && [ -n "$BAK_CFERAM" ]; then
+		echo ""
+		if cferam_beats "${BAK_CFERAM#cferam.}" "${ACT_CFERAM#cferam.}"; then
+			echo "Next boot  : Backup bank (${BAK_OS}, ${BAK_CFERAM} > ${ACT_CFERAM})"
+		else
+			echo "Next boot  : Active bank (${ACT_OS}, ${ACT_CFERAM} >= ${BAK_CFERAM})"
+		fi
+	fi
+}
+
+cmd_switch() {
+	dry_run=0
+	assume_yes=0
+
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--dry-run) dry_run=1; shift ;;
+			--yes|-y) assume_yes=1; shift ;;
+			-h|--help) usage; exit 0 ;;
+			*)
+				echo "ERROR: Unknown option '$1' for switch." >&2
+				exit 1
+				;;
+		esac
+	done
+
+	inspect_banks
+
+	if [ -z "$ACT_CFERAM" ]; then
+		echo "ERROR: Could not detect active bank cferam.XXX; refusing to switch." >&2
+		exit 1
+	fi
+
+	if [ -z "$BAK_CFERAM" ]; then
+		echo "ERROR: Backup bank has no valid cferam.XXX (OS: ${BAK_OS}); refusing to switch." >&2
+		exit 1
+	fi
+
+	if [ "$BAK_HAS_KERNEL" != "1" ]; then
+		echo "ERROR: Backup bank is missing vmlinux.lz (OS: ${BAK_OS}); refusing to switch to unbootable bank." >&2
+		exit 1
+	fi
+
+	act_num="${ACT_CFERAM#cferam.}"
+	bak_num="${BAK_CFERAM#cferam.}"
+
+	if cferam_beats "$bak_num" "$act_num"; then
+		echo "Backup bank (${BAK_OS}) already has winning ${BAK_CFERAM} (active: ${ACT_CFERAM})."
+		echo "Next reboot will already boot the backup bank. No NAND changes needed."
+		return 0
+	fi
+
+	new_cferam=$(calc_winning_cferam "$act_num")
+
+	echo "Active bank : ${ACT_OS} (${ACT_CFERAM})"
+	echo "Backup bank : ${BAK_OS} (${BAK_CFERAM}) -> ${new_cferam}"
+
+	if [ "$dry_run" = "1" ]; then
+		echo "[dry-run] Would mount backup bank read-write, rename ${BAK_CFERAM} -> ${new_cferam}, and sync."
+		echo "[dry-run] No changes were written to NAND."
+		return 0
+	fi
+
+	if [ "$assume_yes" != "1" ]; then
+		if [ ! -t 0 ]; then
+			echo "ERROR: Non-interactive mode requires --yes (or use --dry-run to preview)." >&2
+			exit 1
+		fi
+		printf "Switch next boot to backup bank (%s) by renaming %s -> %s? [y/N] " "$BAK_OS" "$BAK_CFERAM" "$new_cferam"
+		read -r ans || ans=""
+		case "$ans" in
+			y|Y|yes|YES) ;;
+			*)
+				echo "Aborted. No changes were written to NAND."
+				exit 1
+				;;
+		esac
+	fi
+
+	if [ -n "$BACKUP_DIR_OVERRIDE" ]; then
+		mv "$BACKUP_DIR_OVERRIDE/$BAK_CFERAM" "$BACKUP_DIR_OVERRIDE/$new_cferam"
+		[ -s "$BACKUP_DIR_OVERRIDE/$new_cferam" ] || {
+			echo "ERROR: Verification failed after rename in mock backup dir." >&2
+			exit 1
+		}
+		echo "Switched next boot to backup bank (${BAK_OS}): ${BAK_CFERAM} -> ${new_cferam}."
+		return 0
+	fi
+
+	if [ -z "$BAK_IDX" ]; then
+		echo "ERROR: Backup MTD partition 'firmware_backup' not found." >&2
+		exit 1
+	fi
+
+	if ! has_jffs2_magic "/dev/mtd$BAK_IDX"; then
+		echo "ERROR: Backup partition mtd${BAK_IDX} is not a JFFS2 filesystem; cannot rename cferam in place." >&2
+		exit 1
+	fi
+
+	MNT_SWITCH=$(mktemp -d /tmp/vmg8825-switch.XXXXXX)
+	if ! mount -t jffs2 -o rw "/dev/mtdblock$BAK_IDX" "$MNT_SWITCH" 2>/dev/null; then
+		echo "ERROR: Failed to mount /dev/mtdblock${BAK_IDX} read-write (partition may be read-only or non-JFFS2)." >&2
+		exit 1
+	fi
+
+	if [ ! -s "$MNT_SWITCH/$BAK_CFERAM" ] || [ ! -s "$MNT_SWITCH/vmlinux.lz" ]; then
+		echo "ERROR: Backup bank contents changed unexpectedly; aborting." >&2
+		exit 1
+	fi
+
+	mv "$MNT_SWITCH/$BAK_CFERAM" "$MNT_SWITCH/$new_cferam"
+	sync
+	if [ ! -s "$MNT_SWITCH/$new_cferam" ]; then
+		echo "ERROR: Post-rename verification failed for ${new_cferam}!" >&2
+		exit 1
+	fi
+
+	umount "$MNT_SWITCH"
+	rmdir "$MNT_SWITCH"
+	MNT_SWITCH=""
+
+	echo "Successfully updated backup bank (${BAK_OS}): ${BAK_CFERAM} -> ${new_cferam}."
+	echo "Run 'reboot' to boot the backup bank."
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+	status)
+		shift || true
+		cmd_status "$@"
+		;;
+	switch)
+		shift
+		cmd_switch "$@"
+		;;
+	-h|--help|help)
+		usage
+		exit 0
+		;;
+	*)
+		echo "ERROR: Unknown command '$cmd'." >&2
+		usage >&2
+		exit 1
+		;;
+esac

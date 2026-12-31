@@ -1,0 +1,303 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 4d000
+#
+# rpcd ubus backend for BCM63138 hardware telemetry & Runner HW NAT status.
+# Exposed on ubus as object "vmg8825", method "status".
+
+set -u
+
+HWMON_DIR="${VMG8825_HWMON_DIR:-/sys/class/hwmon}"
+THERMAL_DIR="${VMG8825_THERMAL_DIR:-/sys/class/thermal}"
+CPUFREQ_DIR="${VMG8825_CPUFREQ_DIR:-/sys/devices/system/cpu/cpu0/cpufreq}"
+HWNAT_FILE="${VMG8825_HWNAT_FILE:-/sys/kernel/debug/bcm63138_rdp/hwnat}"
+DMESG_FILE="${VMG8825_DMESG_FILE:-}"
+DT_OC_FILE="${VMG8825_DT_OC_FILE:-/proc/device-tree/axi@80000000/armpll@20000/brcm,arm-target-mhz}"
+
+is_uint() {
+	case "${1:-}" in
+		''|*[!0-9]*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+
+is_int() {
+	case "${1:-}" in
+		'') return 1 ;;
+		-*)
+			is_uint "${1#-}"
+			return $?
+			;;
+		*)
+			is_uint "$1"
+			return $?
+			;;
+	esac
+}
+
+json_num() {
+	if is_int "${1:-}"; then
+		printf '%s' "$1"
+	else
+		printf 'null'
+	fi
+}
+
+json_str() {
+	if [ -z "${1:-}" ]; then
+		printf 'null'
+		return 0
+	fi
+	escaped=$(printf '%s' "$1" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')
+	printf '"%s"' "$escaped"
+}
+
+json_bool() {
+	case "${1:-}" in
+		true|false) printf '%s' "$1" ;;
+		*) printf 'null' ;;
+	esac
+}
+
+strip_leading_zeros() {
+	printf '%s' "$1" | sed 's/^0*\([0-9]\)/\1/'
+}
+
+read_hwmon() {
+	temp_mc=""
+	core_mv=""
+	pvtmon_dir=""
+
+	for h in "$HWMON_DIR"/hwmon*; do
+		[ -d "$h" ] || continue
+		hname=$(cat "$h/name" 2>/dev/null || true)
+		case "$hname" in
+			*pvtmon*|*bcm63138*)
+				pvtmon_dir="$h"
+				break
+				;;
+		esac
+	done
+
+	if [ -n "$pvtmon_dir" ]; then
+		[ -r "$pvtmon_dir/temp1_input" ] && temp_mc=$(cat "$pvtmon_dir/temp1_input" 2>/dev/null || true)
+		[ -r "$pvtmon_dir/in0_input" ] && core_mv=$(cat "$pvtmon_dir/in0_input" 2>/dev/null || true)
+	fi
+
+	if ! is_int "$temp_mc" && [ -r "$THERMAL_DIR/thermal_zone0/temp" ]; then
+		temp_mc=$(cat "$THERMAL_DIR/thermal_zone0/temp" 2>/dev/null || true)
+	fi
+}
+
+read_cpufreq() {
+	cpu_cur_khz=""
+	cpu_max_khz=""
+	cpu_min_khz=""
+	hw_max_khz=""
+	governor=""
+	oc_profile=""
+
+	if [ -r "$CPUFREQ_DIR/scaling_cur_freq" ]; then
+		cpu_cur_khz=$(cat "$CPUFREQ_DIR/scaling_cur_freq" 2>/dev/null || true)
+	elif [ -r "$CPUFREQ_DIR/cpuinfo_cur_freq" ]; then
+		cpu_cur_khz=$(cat "$CPUFREQ_DIR/cpuinfo_cur_freq" 2>/dev/null || true)
+	fi
+
+	if [ -r "$CPUFREQ_DIR/scaling_max_freq" ]; then
+		cpu_max_khz=$(cat "$CPUFREQ_DIR/scaling_max_freq" 2>/dev/null || true)
+	elif [ -r "$CPUFREQ_DIR/cpuinfo_max_freq" ]; then
+		cpu_max_khz=$(cat "$CPUFREQ_DIR/cpuinfo_max_freq" 2>/dev/null || true)
+	fi
+
+	if [ -r "$CPUFREQ_DIR/cpuinfo_max_freq" ]; then
+		hw_max_khz=$(cat "$CPUFREQ_DIR/cpuinfo_max_freq" 2>/dev/null || true)
+	else
+		hw_max_khz="$cpu_max_khz"
+	fi
+
+	if [ -r "$CPUFREQ_DIR/scaling_min_freq" ]; then
+		cpu_min_khz=$(cat "$CPUFREQ_DIR/scaling_min_freq" 2>/dev/null || true)
+	elif [ -r "$CPUFREQ_DIR/cpuinfo_min_freq" ]; then
+		cpu_min_khz=$(cat "$CPUFREQ_DIR/cpuinfo_min_freq" 2>/dev/null || true)
+	fi
+
+	if [ -r "$CPUFREQ_DIR/scaling_governor" ]; then
+		governor=$(cat "$CPUFREQ_DIR/scaling_governor" 2>/dev/null || true)
+	fi
+
+	if is_uint "$hw_max_khz" && [ "$hw_max_khz" -gt 0 ]; then
+		case "$hw_max_khz" in
+			1000000) oc_profile="stock" ;;
+			1200000) oc_profile="1200" ;;
+			1250000) oc_profile="1250" ;;
+			1350000) oc_profile="1350" ;;
+			1400000) oc_profile="1400" ;;
+			*)
+				if [ "$hw_max_khz" -le 1000000 ]; then
+					oc_profile="stock"
+				else
+					oc_profile="$((hw_max_khz / 1000))"
+				fi
+				;;
+		esac
+	elif [ -r "$DT_OC_FILE" ]; then
+		dt_mhz=$(hexdump -v -e '4/1 "%u "' "$DT_OC_FILE" 2>/dev/null | awk 'NF>=4 {print $1*16777216 + $2*65536 + $3*256 + $4; exit}')
+		if is_uint "$dt_mhz" && [ "$dt_mhz" -gt 0 ]; then
+			if [ "$dt_mhz" -le 1000 ]; then
+				oc_profile="stock"
+			else
+				oc_profile="$dt_mhz"
+			fi
+		fi
+	fi
+}
+
+read_hwnat() {
+	hwnat_enabled=""
+	hwnat_active=""
+	hwnat_added=""
+	hwnat_errors=""
+
+	if [ -n "${VMG8825_UCI_HWNAT+x}" ]; then
+		uci_val="$VMG8825_UCI_HWNAT"
+		case "$uci_val" in
+			1|true) hwnat_enabled="true" ;;
+			0|false|'') hwnat_enabled="false" ;;
+		esac
+	elif command -v uci >/dev/null 2>&1; then
+		uci_val=$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || true)
+		case "$uci_val" in
+			1) hwnat_enabled="true" ;;
+			*) hwnat_enabled="false" ;;
+		esac
+	fi
+
+	if [ -r "$HWNAT_FILE" ]; then
+		parsed=$(awk '
+			{
+				for (i = 1; i <= NF; i++) {
+					if ($i == "active_flows:") af = $(i + 1)
+					if ($i == "added:") ad = $(i + 1)
+					if ($i == "hw_errors:") er = $(i + 1)
+				}
+			}
+			END {
+				printf "%s %s %s\n", af, ad, er
+			}
+		' "$HWNAT_FILE" 2>/dev/null || true)
+		set -- $parsed
+		hwnat_active="${1:-}"
+		hwnat_added="${2:-}"
+		hwnat_errors="${3:-}"
+	fi
+}
+
+read_active_bank() {
+	active_bank=""
+	active_cferam=""
+	b1=""
+	b2=""
+
+	if [ -n "$DMESG_FILE" ]; then
+		[ -r "$DMESG_FILE" ] || return 0
+		bank_lines=$(grep 'ofpart_bcm4908: bank ' "$DMESG_FILE" 2>/dev/null || true)
+	else
+		bank_lines=$(dmesg 2>/dev/null | grep 'ofpart_bcm4908: bank ' || true)
+	fi
+
+	[ -n "$bank_lines" ] || return 0
+
+	parsed=$(printf '%s\n' "$bank_lines" | awk '
+		/ofpart_bcm4908: bank 1 / {
+			for (i = 1; i <= NF; i++) {
+				if ($i ~ /^cferam=[0-9][0-9][0-9]$/) {
+					b1 = substr($i, 8)
+				}
+			}
+		}
+		/ofpart_bcm4908: bank 2 / {
+			for (i = 1; i <= NF; i++) {
+				if ($i ~ /^cferam=[0-9][0-9][0-9]$/) {
+					b2 = substr($i, 8)
+				}
+			}
+		}
+		END {
+			printf "%s %s\n", (b1 != "" ? b1 : "-"), (b2 != "" ? b2 : "-")
+		}
+	')
+	set -- $parsed
+	b1="${1:-}"
+	b2="${2:-}"
+	[ "$b1" = "-" ] && b1=""
+	[ "$b2" = "-" ] && b2=""
+
+	if [ -n "$b1" ] && [ -z "$b2" ]; then
+		active_bank=1
+		active_cferam="cferam.$b1"
+	elif [ -z "$b1" ] && [ -n "$b2" ]; then
+		active_bank=2
+		active_cferam="cferam.$b2"
+	elif [ -n "$b1" ] && [ -n "$b2" ]; then
+		n1=$(strip_leading_zeros "$b1")
+		n2=$(strip_leading_zeros "$b2")
+		if [ "$n1" -eq 0 ] && [ "$n2" -eq 999 ]; then
+			active_bank=1
+			active_cferam="cferam.$b1"
+		elif [ "$n2" -eq 0 ] && [ "$n1" -eq 999 ]; then
+			active_bank=2
+			active_cferam="cferam.$b2"
+		elif [ "$n1" -ge "$n2" ]; then
+			active_bank=1
+			active_cferam="cferam.$b1"
+		else
+			active_bank=2
+			active_cferam="cferam.$b2"
+		fi
+	fi
+}
+
+print_status() {
+	read_hwmon
+	read_cpufreq
+	read_hwnat
+	read_active_bank
+
+	printf '{'
+	printf '"temp_mc":%s,' "$(json_num "$temp_mc")"
+	printf '"core_mv":%s,' "$(json_num "$core_mv")"
+	printf '"cpu_cur_khz":%s,' "$(json_num "$cpu_cur_khz")"
+	printf '"cpu_max_khz":%s,' "$(json_num "$cpu_max_khz")"
+	printf '"cpu_min_khz":%s,' "$(json_num "$cpu_min_khz")"
+	printf '"governor":%s,' "$(json_str "$governor")"
+	printf '"oc_profile":%s,' "$(json_str "$oc_profile")"
+	printf '"hwnat_enabled":%s,' "$(json_bool "$hwnat_enabled")"
+	printf '"hwnat_active":%s,' "$(json_num "$hwnat_active")"
+	printf '"hwnat_added":%s,' "$(json_num "$hwnat_added")"
+	printf '"hwnat_errors":%s,' "$(json_num "$hwnat_errors")"
+	printf '"active_bank":%s,' "$(json_num "$active_bank")"
+	printf '"active_cferam":%s' "$(json_str "$active_cferam")"
+	printf '}\n'
+}
+
+case "${1:-}" in
+	list)
+		printf '{"status":{}}\n'
+		;;
+	call)
+		case "${2:-}" in
+			status)
+				read -r _ || true
+				print_status
+				;;
+			*)
+				printf '{}\n'
+				exit 1
+				;;
+		esac
+		;;
+	*)
+		printf '{}\n'
+		exit 1
+		;;
+esac

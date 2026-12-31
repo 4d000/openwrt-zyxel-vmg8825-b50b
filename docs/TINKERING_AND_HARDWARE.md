@@ -25,6 +25,7 @@ All offsets match [`bcm63138-zyxel-b50b-common.dtsi`](../openwrt-overlay/target/
 At power-on, `cferom` (`mtd0`) scans the JFFS2 root directory of **both** `0x00020000` (bank 1) and `0x0bc00000` (bank 2) for `cferam.XXX` (`000`–`999`). It loads `cferam` and `vmlinux.lz` from whichever bank has the **higher** 3-digit suffix (with `(000, 999)` wraparound).
 - Our kernel patch `710-mtd-parsers-ofpart-bcm4908-cferam-active-bank.patch` reads the same `cferam.XXX` numbers at boot (using the identical `(000, 999)` comparison rule) and automatically maps the active bank to `mtd:firmware` (`bootfs` + `ubi`) and the inactive bank to `mtd:firmware_backup`.
 - On every `sysupgrade` or OEM rollback, `platform.sh` calculates the next sequence number so CFE-ROM is guaranteed to boot the newly flashed image cleanly even across `998`/`999`/`000` boundaries.
+- You can inspect both banks read-only or safely switch next-boot banks without a serial cable using [`vmg8825-bootbank`](#e-dual-bank-boot-inspector--switcher-vmg8825-bootbank).
 
 ---
 
@@ -57,6 +58,23 @@ python3 scripts/vmg8825_factory_builder.py --inspect firmware.bin
 
 ### D. Custom LED Presets & Thermal Alert (`vmg8825-leds`)
 Pre-installed at `/usr/bin/vmg8825-leds` (also in [`scripts/vmg8825-leds`](../scripts/vmg8825-leds)) — inspect LEDs, bind unused DSL/Phone/SFP LEDs to WireGuard or USB activity, or run a cron thermal alert reading `bcm63138_pvtmon` (see [docs/HARDWARE_AND_KERNEL_FEATURES.md](HARDWARE_AND_KERNEL_FEATURES.md#5-custom-led-indicators-vmg8825-leds)).
+
+### E. Dual-Bank Boot Inspector & Switcher (`vmg8825-bootbank`)
+Pre-installed at `/usr/bin/vmg8825-bootbank` (also in [`scripts/vmg8825-bootbank`](../scripts/vmg8825-bootbank)) — safely inspect both Broadcom CFE-ROM NAND banks without touching flash, or switch next-boot banks without needing a serial cable:
+```sh
+# 1. Inspect both active and backup NAND banks (100% read-only JFFS2 mounts):
+vmg8825-bootbank status
+
+# 2. Preview the exact wrap-safe cferam.XXX rename without writing to NAND:
+vmg8825-bootbank switch --dry-run
+
+# 3. Switch next-boot bank to the backup bank (prompts for confirmation; add --yes to skip):
+vmg8825-bootbank switch
+vmg8825-bootbank switch --yes
+```
+Safety guarantees:
+- `status` and `switch --dry-run` **never write to NAND** (read-only mounts only, cleaned up automatically on exit).
+- Before writing anything, `switch` verifies that the backup bank contains **both** a non-empty `cferam.XXX` and `vmlinux.lz`, and computes the next sequence number using Broadcom CFE-ROM's exact wrap-safe rule (`999 -> 000`, otherwise `active + 1`).
 
 ---
 
