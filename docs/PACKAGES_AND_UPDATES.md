@@ -130,6 +130,24 @@ vmg8825-upgrade --no-save
    ```
    *(If a service stores config outside `/etc/config/` — such as `/etc/adguardhome` — add its path to `/etc/sysupgrade.conf` once so `sysupgrade` keeps it.)*
 
+### Avoiding Post-`sysupgrade` DNS Deadlock (AdGuardHome with `dnsmasq port='0'`)
+If you run **AdGuard Home** on port `53` and set `dhcp.@dnsmasq[0].port='0'`, `sysupgrade` preserves `/etc/config/dhcp` (`port='0'`) while wiping `/usr/bin/AdGuardHome` from `/overlay` — leaving **zero DNS listeners on `:53`** for LAN clients until `adguardhome` is reinstalled:
+1. **Keep router self-DNS independent of AdGuard Home:** Set `uci set dhcp.@dnsmasq[0].localuse='0' && uci commit dhcp` so `dnsmasq` leaves `/tmp/resolv.conf` pointing to upstream WAN DNS and boot-time `ntpd`, WireGuard endpoint resolution, and `apk update` never deadlock waiting for AdGuard Home.
+2. **Automatic `/etc/rc.local` fallback to `dnsmasq` after `sysupgrade`:** Add a short guard in `/etc/rc.local` (before `exit 0`) that temporarily re-enables `dnsmasq` on `:53` whenever `/usr/bin/AdGuardHome` is missing, and restores `port='0'` once reinstalled:
+   ```sh
+   if [ ! -x /usr/bin/AdGuardHome ] && [ "$(uci -q get dhcp.@dnsmasq[0].port)" = "0" ]; then
+     uci set dhcp.@dnsmasq[0].port='53'
+     uci commit dhcp
+     touch /etc/dnsmasq-fallback.active
+     /etc/init.d/dnsmasq restart
+   elif [ -x /usr/bin/AdGuardHome ] && [ -f /etc/dnsmasq-fallback.active ]; then
+     uci set dhcp.@dnsmasq[0].port='0'
+     uci commit dhcp
+     rm -f /etc/dnsmasq-fallback.active
+     /etc/init.d/dnsmasq restart
+   fi
+   ```
+
 ---
 
 ## 5. GitHub Actions Usage & Billing (Zero Free-Tier Burn!)

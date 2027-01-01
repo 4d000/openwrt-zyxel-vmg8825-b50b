@@ -8,6 +8,7 @@ With **512 MiB DDR3 RAM**, **142 MiB writable UBIFS NAND**, a **dual-core 1.0 GH
 
 ### Recommended Default Wi-Fi Settings
 - **Country Code:** Always set your real regulatory country code (e.g. `IT`, `DE`, `US`) in **Network → Wireless → Advanced Settings**.
+- **TX Power (`option txpower` trap):** Leave `option txpower` **unset** in `/etc/config/wireless` (or *driver default* in LuCI) for full CLM/PA-calibrated `auto` power (`31.00 dBm`), or set a numeric value (e.g. `option txpower '20'` for cleanest 256-QAM EVM at close-to-medium range). Do **not** write literal `option txpower 'auto'` in UCI — upstream OpenWrt's `/lib/netifd/wireless/mac80211.sh` appends `00` and passes `iw ... set txpower fixed auto00`, which fails on `wifi reload`.
 - **5 GHz (BCM43664 4×4 AC — `radio0` on VMG8825, `radio1` on VMG8828 `0000:01:00.0`):**
   - Width: `80 MHz`, Channel: `36` (non-DFS) or `100` (DFS, higher TX power in EU/ETSI — requires CLM-enabled firmware).
   - Security: **WPA2-PSK (CCMP)** (`encryption='psk2'`) with `wpa_disable_eapol_key_retries='1'`.
@@ -83,14 +84,20 @@ Both **WireGuard** (`kmod-wireguard`, `wireguard-tools`, `luci-proto-wireguard`)
 - **Measured WireGuard throughput:** **260.8 Mbps** real TCP (encrypts an entire 200+ Mbps home connection without breaking a sweat).
 - **Measured OpenVPN 2.7 DCO throughput:** **208.8 Mbps** real TCP (`CHACHA20-POLY1305` / `AES-256-GCM` offloaded in kernel space).
 - Configure directly via LuCI: **Network → Interfaces → Add new interface → WireGuard VPN** (includes QR code generation via `luci-lib-uqr`) or **OpenVPN** (`luci-proto-openvpn`). *(If you prefer the dedicated **VPN → OpenVPN** menu tab for `.ovpn` file uploads, install `apk add luci-app-openvpn`.)*
+- **WireGuard tunnel tip:** Use `MTU 1420` (or `1412` over nested PPPoE) and `PersistentKeepalive 21` behind NAT.
 
-### B. Network-Wide AdGuard Home / Encrypted DNS Appliance
-Unlike typical 16 MiB flash routers, the VMG8825-B50B has **512 MiB RAM** and **142 MiB free NAND `/overlay`** — easily enough to run **AdGuard Home** directly on NAND (or on a USB 3.0 flash drive to minimize NAND wear from query logs):
+### B. Network-Wide AdGuard Home & SLC NAND Wear Prevention
+Unlike typical 16 MiB flash routers, the VMG8825-B50B has **512 MiB RAM (`~233 MiB` `tmpfs` on `/tmp` / `/var`)** and **142 MiB free SLC NAND `/overlay`** — easily enough to run **AdGuard Home** directly without wearing out NAND flash:
 ```bash
 apk update
 apk add adguardhome
 ```
-*Tip:* Set AdGuard Home's query log storage to in-memory (or a mounted USB stick) and disable high-frequency stats disk writes so SLC NAND lasts decades.
+To achieve **near-zero NAND writes** and fast startup:
+1. **Keep `work_dir` in RAM (`tmpfs`):** In `/etc/config/adguardhome`, set `option work_dir '/var/lib/adguardhome'` (`/var` → `/tmp` `tmpfs`) so filter downloads, sessions, and stats never touch NAND, while keeping only the small YAML config in `/etc/adguardhome/adguardhome.yaml` (add `/etc/adguardhome` to `/etc/sysupgrade.conf` to preserve it across upgrades).
+2. **Disable query-log file persistence:** In `adguardhome.yaml`, set `querylog.file_enabled: false` (keeps recent queries in RAM) and keep `statistics` lightweight.
+3. **Right-size filter lists & Go GC memory:** Avoid oversized or overlapping blocklists to keep RAM usage and startup time low, set `option memlimit '268435456'` (`256 MiB`) in `/etc/config/adguardhome`, and enable `cache_optimistic: true` (disable `enable_dnssec` when forwarding to DoH/DoT upstreams that already validate DNSSEC).
+4. **Prevent post-`sysupgrade` DNS lockout:** See [docs/PACKAGES_AND_UPDATES.md](PACKAGES_AND_UPDATES.md#avoiding-post-sysupgrade-dns-deadlock-adguardhome-with-dnsmasq-port0) for the `/etc/rc.local` `dnsmasq` fallback and router self-DNS separation (`localuse='0'`).
+5. **Check SLC NAND health anytime:** `dmesg | grep 'ubi0: good PEBs'` (healthy flash reports `0 bad PEBs, 0 corrupted PEBs`).
 
 ### C. 5-Port Managed 802.1Q VLAN Gigabit Switch + Multi-SSID AC2200 Access Point
 Because all 5 Ethernet ports (`lan1`, `lan2`, `lan3`, `lan4`, `wan`) are exposed via Linux **DSA** (`bcm_sf2`), you can use the VMG8825-B50B either as a **full Layer-3 VLAN router** (routing & firewalling between VLANs) or in **Layer-2+ Switch / Access Point mode** behind another main router (sometimes called "Dumb AP" in OpenWrt docs simply meaning DHCP/NAT are disabled, even though it still manages full 802.1Q VLANs, multi-SSID VLAN bridging, 802.11r roaming, and QoS!):
@@ -125,3 +132,8 @@ You can inspect active offloaded flows and error counters live via `cat /sys/ker
 | **RFC 4638 PPPoE (`MTU 1500`)** | Runner HW NAT | **1500-byte DF MTU** verified end-to-end; set the underlying DSA port (`wan`/`lanX`) MTU to `1508` (raises `eth0` to `1512` and enables SF2 jumbo frames) |
 | **IPv6 Routing, NAT66 & IPv6-over-PPPoE** | Runner HW NAT | **~924–926 Mbps** UL on routed IPv6 / NAT66 (`1.5–2.1%` CPU) |
 | **Wi-Fi (`brcmfmac`) & GREv0 Tunnels** | Software Flowtable | Automatically handled by OpenWrt software flow offloading (`DHDHDR` + PL310 + dual-core RPS) rather than Runner switch-to-switch offloads |
+
+### F. Wi-Fi-WAN (STA Mode) & Guest QoS Notes
+- **`BCM43602` `#channels <= 1` limit (VMG8825 2.4 GHz):** Running `radio1` (`BCM43602`) in STA (`wwan`) + AP mode simultaneously forces both onto the upstream channel and halves repeater airtime. For Wi-Fi-WAN deployments, dedicate 2.4 GHz (`phy1-sta0`) to WAN and serve LAN/guest SSIDs on 5 GHz (`BCM43664` 4×4 `VHT80`).
+- **Static-rate CAKE SQM on Wi-Fi STA WAN:** Static-rate CAKE is ideal on fixed-rate wired WANs (fiber/VDSL/cable), but on a variable-rate 2.4 GHz Wi-Fi STA uplink (`phy1-sta0`), 802.11n A-MPDU bursts trigger heavy ingress drops and sharply reduce throughput (use `cake-autorate` or skip static ingress shaping on Wi-Fi WAN).
+- **Guest rate-limiting with `fw4` flow offloading:** `nft_limit` and `nft_hash` are built into the image, but note that `fw4` flow offloading (`flowtable ft`) bypasses `nftables` `limit` rules on offloaded flows unless the guest bridge is excluded from offloading (and if behind an upstream RFC1918 router, add a `guest → wan` `REJECT` rule for RFC1918 subnets so guests cannot reach the upstream admin UI).
