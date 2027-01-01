@@ -730,6 +730,121 @@ class TestShellScripts(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("not found", r.stderr)
 
+            # 5. preset default fallback writes max_brightness (e.g. 9) to green:power
+            pwr_led = leds / "green:power"
+            pwr_led.mkdir(parents=True)
+            (pwr_led / "trigger").write_text("[none] timer\n", encoding="utf-8")
+            (pwr_led / "brightness").write_text("0\n", encoding="utf-8")
+            (pwr_led / "max_brightness").write_text("9\n", encoding="utf-8")
+            r = subprocess.run([script, "preset", "default"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((pwr_led / "brightness").read_text(encoding="utf-8").strip(), "9")
+
+            # 6. --persist saves/removes UCI system.led_vmg8825_* sections; without --persist UCI is untouched
+            dsl_led = leds / "green:dsl"
+            dsl_led.mkdir(parents=True)
+            (dsl_led / "trigger").write_text("[none] netdev\n", encoding="utf-8")
+            (dsl_led / "brightness").write_text("0\n", encoding="utf-8")
+            (dsl_led / "max_brightness").write_text("9\n", encoding="utf-8")
+            (dsl_led / "device_name").write_text("\n", encoding="utf-8")
+            (dsl_led / "link").write_text("0\n", encoding="utf-8")
+            (dsl_led / "tx").write_text("0\n", encoding="utf-8")
+            (dsl_led / "rx").write_text("0\n", encoding="utf-8")
+
+            usb_led = leds / "amber:phone"
+            usb_led.mkdir(parents=True)
+            (usb_led / "trigger").write_text("[none] usbport\n", encoding="utf-8")
+            (usb_led / "brightness").write_text("0\n", encoding="utf-8")
+            (usb_led / "max_brightness").write_text("9\n", encoding="utf-8")
+            (usb_led / "ports").mkdir()
+            (usb_led / "ports/usb1-port1").write_text("0\n", encoding="utf-8")
+
+            uci_log = td / "uci.log"
+            mock_uci = td / "mock-uci"
+            mock_uci.write_text(
+                f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{uci_log}'\nexit 0\n",
+                encoding="utf-8",
+            )
+            mock_uci.chmod(0o755)
+            env_uci = dict(env)
+            env_uci["VMG8825_UCI_BIN"] = str(mock_uci)
+
+            # Without --persist: UCI is NOT called
+            r = subprocess.run([script, "preset", "wireguard", "wg0", "green:dsl"], env=env_uci, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(uci_log.exists())
+
+            # With --persist: UCI saves wireguard, usb, and clears on default
+            r = subprocess.run([script, "preset", "wireguard", "--persist", "wg0", "green:dsl"], env=env_uci, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("persisted to UCI", r.stdout)
+
+            r = subprocess.run([script, "preset", "usb", "--persist", "amber:phone"], env=env_uci, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("persisted to UCI", r.stdout)
+
+            r = subprocess.run([script, "preset", "default", "--persist"], env=env_uci, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+            log_text = uci_log.read_text(encoding="utf-8")
+            self.assertIn("set system.led_vmg8825_wireguard=led", log_text)
+            self.assertIn("set system.led_vmg8825_wireguard.dev=wg0", log_text)
+            self.assertIn("set system.led_vmg8825_usb.trigger=usbport", log_text)
+            self.assertIn("add_list system.led_vmg8825_usb.port=usb1-port1", log_text)
+            self.assertIn("-q delete system.led_vmg8825_wireguard", log_text)
+            self.assertIn("-q delete system.led_vmg8825_usb", log_text)
+            self.assertIn("commit system", log_text)
+
+    def test_vmg8825_diag_offload_and_link_states(self):
+        script = REPO_ROOT / "scripts/vmg8825-diag"
+        mirror = REPO_ROOT / "openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/bin/vmg8825-diag"
+        self.assertEqual(script.read_bytes(), mirror.read_bytes())
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            ct = td / "nf_conntrack"
+            ct.write_text(
+                "ipv4 2 tcp 6 100 ESTABLISHED [OFFLOAD] use=2\n"
+                "ipv4 2 tcp 6 100 ESTABLISHED [ASSURED] use=2\n"
+                "ipv4 2 udp 17 30 [OFFLOAD] use=2\n",
+                encoding="utf-8",
+            )
+            net_dir = td / "net"
+            for port, carrier, speed, duplex in [
+                ("lan1", "0", "-1", "unknown"),
+                ("lan2", "0", "-1", "unknown"),
+                ("lan3", "0", "-1", "unknown"),
+                ("lan4", "1", "1000", "full"),
+                ("wan", "0", "-1", "unknown"),
+            ]:
+                pdir = net_dir / port
+                pdir.mkdir(parents=True)
+                (pdir / "carrier").write_text(f"{carrier}\n", encoding="utf-8")
+                (pdir / "speed").write_text(f"{speed}\n", encoding="utf-8")
+                (pdir / "duplex").write_text(f"{duplex}\n", encoding="utf-8")
+
+            mtd_sysfs = td / "mtd"
+            (mtd_sysfs / "mtd1").mkdir(parents=True)
+            (mtd_sysfs / "mtd1/name").write_text("firmware\n", encoding="utf-8")
+            (mtd_sysfs / "mtd1/offset").write_text("197132288\n", encoding="utf-8")
+
+            env = {
+                "PATH": "/usr/bin:/bin",
+                "VMG8825_CONNTRACK_FILE": str(ct),
+                "VMG8825_NET_DIR": str(net_dir),
+                "VMG8825_MTD_SYSFS_DIR": str(mtd_sysfs),
+                "VMG8825_OFPART_PARAM_DIR": str(td / "no_ofpart"),
+                "VMG8825_BOOTBANK_INFO_FILE": str(td / "no_bootbank"),
+            }
+            r = subprocess.run([str(script)], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Active NAND Bank: Bank 2", r.stdout)
+            self.assertIn("Active conntrack flows: 3 (OFFLOAD: 2)", r.stdout)
+            self.assertIn("  lan1: down", r.stdout)
+            self.assertIn("  wan: down", r.stdout)
+            self.assertIn("  lan4: carrier=1 speed=1000Mbps duplex=full", r.stdout)
+            self.assertNotIn("speed=-1Mbps", r.stdout)
+
     def test_vmg8825_upgrade_help_and_build_validation(self):
         r = subprocess.run(
             [str(REPO_ROOT / "scripts/vmg8825-upgrade"), "--help"],
@@ -874,6 +989,55 @@ class TestShellScripts(unittest.TestCase):
             self.assertIsNone(st3["hwnat_active"])
             self.assertEqual(st3["hwnat_added"], 42)
             self.assertEqual(st3["hwnat_errors"], 0)
+
+            # 5. Persistent active_bank from MTD sysfs + cached bootbank.info without dmesg
+            mtd_sysfs = td / "mtd_sysfs"
+            (mtd_sysfs / "mtd1").mkdir(parents=True)
+            (mtd_sysfs / "mtd1/name").write_text("firmware\n", encoding="utf-8")
+            (mtd_sysfs / "mtd1/offset").write_text("197132288\n", encoding="utf-8")
+
+            env_mtd_only = dict(env_fallback)
+            env_mtd_only["VMG8825_DMESG_FILE"] = str(td / "empty_dmesg")
+            (td / "empty_dmesg").write_text("", encoding="utf-8")
+            env_mtd_only["VMG8825_MTD_SYSFS_DIR"] = str(mtd_sysfs)
+            env_mtd_only["VMG8825_OFPART_PARAM_DIR"] = str(td / "no_ofpart")
+            env_mtd_only["VMG8825_BOOTBANK_INFO_FILE"] = str(td / "no_bootbank")
+            r = subprocess.run([str(rpcd_script), "call", "status"], input="{}", env=env_mtd_only, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            st4 = json.loads(r.stdout)
+            self.assertEqual(st4["active_bank"], 2)
+            self.assertIsNone(st4["active_cferam"])
+
+            # Cached bootbank.info (no DMESG_FILE set) yields both active_bank & active_cferam
+            bootbank_info = td / "vmg8825-bootbank.info"
+            bootbank_info.write_text(
+                "[    1.530000] ofpart_bcm4908: bank 1 @0x20000 cferam=010\n"
+                "[    4.490000] ofpart_bcm4908: bank 2 @0xbc00000 cferam=025\n",
+                encoding="utf-8",
+            )
+            env_cached = dict(env_mtd_only)
+            del env_cached["VMG8825_DMESG_FILE"]
+            env_cached["VMG8825_BOOTBANK_INFO_FILE"] = str(bootbank_info)
+            r = subprocess.run([str(rpcd_script), "call", "status"], input="{}", env=env_cached, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            st5 = json.loads(r.stdout)
+            self.assertEqual(st5["active_bank"], 2)
+            self.assertEqual(st5["active_cferam"], "cferam.025")
+
+            # ofpart module parameters override/provide cferam cleanly
+            ofpart_dir = td / "ofpart_params"
+            ofpart_dir.mkdir()
+            (ofpart_dir / "active_bank").write_text("1\n", encoding="utf-8")
+            (ofpart_dir / "bank1_cferam").write_text("24\n", encoding="utf-8")
+            (ofpart_dir / "bank2_cferam").write_text("6\n", encoding="utf-8")
+            env_ofpart = dict(env_mtd_only)
+            env_ofpart["VMG8825_MTD_SYSFS_DIR"] = str(td / "no_mtd")
+            env_ofpart["VMG8825_OFPART_PARAM_DIR"] = str(ofpart_dir)
+            r = subprocess.run([str(rpcd_script), "call", "status"], input="{}", env=env_ofpart, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            st6 = json.loads(r.stdout)
+            self.assertEqual(st6["active_bank"], 1)
+            self.assertEqual(st6["active_cferam"], "cferam.024")
 
     def test_vmg8825_bootbank_cli_wrap_and_safety(self):
         script = REPO_ROOT / "scripts/vmg8825-bootbank"

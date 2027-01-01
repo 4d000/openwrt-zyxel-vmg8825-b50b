@@ -1,0 +1,66 @@
+From: OpenWrt VMG8825-B50B port
+Subject: [PATCH] brcmfmac: fix MBSS secondary AP stop and primary AP restart
+
+Two issues break multi-SSID (MBSS) AP operation on BCM43664:
+
+1. In brcmf_cfg80211_stop_ap(), stopping a secondary MBSS AP interface
+   issued radio-wide BRCMF_C_DOWN (tearing down the primary AP as well)
+   and returned early without clearing management IEs, AP_CREATED state,
+   or netif carrier. Use the per-BSS "bss" iovar (enable=0) instead and
+   clean up VIF state properly.
+
+2. In brcmf_cfg80211_start_ap(), starting/restarting the primary AP
+   (bsscfgidx 0) issues radio-wide BRCMF_C_DOWN/BRCMF_C_UP, which
+   disables existing secondary MBSS BSSes in firmware. Re-enable any
+   already-created secondary MBSS AP interfaces via the "bss" iovar
+   (enable=1) once primary AP setup completes.
+
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+@@ -5396,6 +5396,27 @@ brcmf_cfg80211_start_ap(struct wiphy *wi
+ 	set_bit(BRCMF_VIF_STATUS_AP_CREATED, &ifp->vif->sme_state);
+ 	brcmf_net_setcarrier(ifp, true);
+ 
++	if (!mbss && dev_role == NL80211_IFTYPE_AP) {
++		struct brcmf_cfg80211_vif *vif;
++
++		list_for_each_entry(vif, &cfg->vif_list, list) {
++			if (vif == ifp->vif || !vif->mbss || !vif->ifp ||
++			    vif->wdev.iftype != NL80211_IFTYPE_AP ||
++			    !test_bit(BRCMF_VIF_STATUS_AP_CREATED,
++				      &vif->sme_state))
++				continue;
++
++			bss_enable.bsscfgidx = cpu_to_le32(vif->ifp->bsscfgidx);
++			bss_enable.enable = cpu_to_le32(1);
++			if (brcmf_fil_iovar_data_set(vif->ifp, "bss",
++						     &bss_enable,
++						     sizeof(bss_enable)) < 0)
++				bphy_err(drvr,
++					 "re-enabling mbss bsscfgidx %d failed\n",
++					 vif->ifp->bsscfgidx);
++		}
++	}
++
+ exit:
+ 	if ((err) && (!mbss)) {
+ 		brcmf_set_mpc(ifp, 1);
+@@ -5433,7 +5453,17 @@ static int brcmf_cfg80211_stop_ap(struct
+ 		}
+ 
+ 		if (ifp->vif->mbss) {
+-			err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_DOWN, 1);
++			bss_enable.bsscfgidx = cpu_to_le32(ifp->bsscfgidx);
++			bss_enable.enable = cpu_to_le32(0);
++			err = brcmf_fil_iovar_data_set(ifp, "bss", &bss_enable,
++						       sizeof(bss_enable));
++			if (err < 0)
++				bphy_err(drvr, "bss_enable config failed %d\n",
++					 err);
++			brcmf_vif_clear_mgmt_ies(ifp->vif);
++			clear_bit(BRCMF_VIF_STATUS_AP_CREATED,
++				  &ifp->vif->sme_state);
++			brcmf_net_setcarrier(ifp, false);
+ 			return err;
+ 		}
+ 

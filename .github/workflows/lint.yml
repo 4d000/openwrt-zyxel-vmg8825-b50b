@@ -55,7 +55,8 @@ jobs:
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/uci-defaults/98_vmg8825_apk_feeds \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/uci-defaults/99_vmg8825_perf \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/uci-defaults/99-vmg8828-wifi \
-            openwrt-overlay/target/linux/bcm63xx_arm/base-files/lib/upgrade/platform.sh
+            openwrt-overlay/target/linux/bcm63xx_arm/base-files/lib/upgrade/platform.sh \
+            openwrt-overlay/target/linux/bcm63xx_arm/base-files/lib/vmg8825-tuning.sh
 
       - name: Run shellcheck
         run: |
@@ -80,7 +81,8 @@ jobs:
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/uci-defaults/98_vmg8825_apk_feeds \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/uci-defaults/99_vmg8825_perf \
             openwrt-overlay/target/linux/bcm63xx_arm/base-files/etc/uci-defaults/99-vmg8828-wifi \
-            openwrt-overlay/target/linux/bcm63xx_arm/base-files/lib/upgrade/platform.sh
+            openwrt-overlay/target/linux/bcm63xx_arm/base-files/lib/upgrade/platform.sh \
+            openwrt-overlay/target/linux/bcm63xx_arm/base-files/lib/vmg8825-tuning.sh
 
       - name: Run offline Python unit tests
         run: python3 -m unittest discover -s tests -v

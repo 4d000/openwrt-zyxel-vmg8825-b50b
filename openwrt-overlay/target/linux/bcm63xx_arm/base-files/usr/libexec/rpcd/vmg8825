@@ -12,6 +12,9 @@ THERMAL_DIR="${VMG8825_THERMAL_DIR:-/sys/class/thermal}"
 CPUFREQ_DIR="${VMG8825_CPUFREQ_DIR:-/sys/devices/system/cpu/cpu0/cpufreq}"
 HWNAT_FILE="${VMG8825_HWNAT_FILE:-/sys/kernel/debug/bcm63138_rdp/hwnat}"
 DMESG_FILE="${VMG8825_DMESG_FILE:-}"
+MTD_SYSFS_DIR="${VMG8825_MTD_SYSFS_DIR:-/sys/class/mtd}"
+OFPART_PARAM_DIR="${VMG8825_OFPART_PARAM_DIR:-/sys/module/ofpart/parameters}"
+BOOTBANK_INFO_FILE="${VMG8825_BOOTBANK_INFO_FILE:-/var/run/vmg8825-bootbank.info}"
 DT_OC_FILE="${VMG8825_DT_OC_FILE:-/proc/device-tree/axi@80000000/armpll@20000/brcm,arm-target-mhz}"
 
 is_uint() {
@@ -197,47 +200,99 @@ read_hwnat() {
 	fi
 }
 
+detect_mtd_active_bank() {
+	for m in "$MTD_SYSFS_DIR"/mtd*; do
+		[ -r "$m/name" ] && [ -r "$m/offset" ] || continue
+		mname=$(cat "$m/name" 2>/dev/null || true)
+		[ "$mname" = "firmware" ] || continue
+		moff=$(cat "$m/offset" 2>/dev/null || true)
+		case "$moff" in
+			131072|0x20000|0x00020000)
+				printf '1'
+				return 0
+				;;
+			197132288|0xbc00000|0x0bc00000)
+				printf '2'
+				return 0
+				;;
+		esac
+	done
+	return 1
+}
+
 read_active_bank() {
 	active_bank=""
 	active_cferam=""
 	b1=""
 	b2=""
 
-	if [ -n "$DMESG_FILE" ]; then
-		[ -r "$DMESG_FILE" ] || return 0
-		bank_lines=$(grep 'ofpart_bcm4908: bank ' "$DMESG_FILE" 2>/dev/null || true)
-	else
-		bank_lines=$(dmesg 2>/dev/null | grep 'ofpart_bcm4908: bank ' || true)
+	mtd_bank=$(detect_mtd_active_bank || true)
+	[ -n "$mtd_bank" ] && active_bank="$mtd_bank"
+
+	if [ -d "$OFPART_PARAM_DIR" ]; then
+		if [ -z "$active_bank" ] && [ -r "$OFPART_PARAM_DIR/active_bank" ]; then
+			pbank=$(cat "$OFPART_PARAM_DIR/active_bank" 2>/dev/null || true)
+			case "$pbank" in
+				1|2) active_bank="$pbank" ;;
+			esac
+		fi
+		if [ -r "$OFPART_PARAM_DIR/bank1_cferam" ]; then
+			pb1=$(cat "$OFPART_PARAM_DIR/bank1_cferam" 2>/dev/null || true)
+			if is_uint "$pb1"; then
+				b1=$(printf '%03d' "$(strip_leading_zeros "$pb1")")
+			fi
+		fi
+		if [ -r "$OFPART_PARAM_DIR/bank2_cferam" ]; then
+			pb2=$(cat "$OFPART_PARAM_DIR/bank2_cferam" 2>/dev/null || true)
+			if is_uint "$pb2"; then
+				b2=$(printf '%03d' "$(strip_leading_zeros "$pb2")")
+			fi
+		fi
 	fi
 
-	[ -n "$bank_lines" ] || return 0
+	if [ -z "$active_bank" ] || { [ -z "$b1" ] && [ -z "$b2" ]; }; then
+		bank_lines=""
+		if [ -n "$DMESG_FILE" ]; then
+			[ -r "$DMESG_FILE" ] && bank_lines=$(grep 'ofpart_bcm4908: bank ' "$DMESG_FILE" 2>/dev/null || true)
+		elif [ -s "$BOOTBANK_INFO_FILE" ]; then
+			bank_lines=$(grep 'ofpart_bcm4908: bank ' "$BOOTBANK_INFO_FILE" 2>/dev/null || true)
+		else
+			bank_lines=$(dmesg 2>/dev/null | grep 'ofpart_bcm4908: bank ' || true)
+		fi
 
-	parsed=$(printf '%s\n' "$bank_lines" | awk '
-		/ofpart_bcm4908: bank 1 / {
-			for (i = 1; i <= NF; i++) {
-				if ($i ~ /^cferam=[0-9][0-9][0-9]$/) {
-					b1 = substr($i, 8)
+		if [ -n "$bank_lines" ]; then
+			parsed=$(printf '%s\n' "$bank_lines" | awk '
+				/ofpart_bcm4908: bank 1 / {
+					for (i = 1; i <= NF; i++) {
+						if ($i ~ /^cferam=[0-9][0-9][0-9]$/) {
+							b1 = substr($i, 8)
+						}
+					}
 				}
-			}
-		}
-		/ofpart_bcm4908: bank 2 / {
-			for (i = 1; i <= NF; i++) {
-				if ($i ~ /^cferam=[0-9][0-9][0-9]$/) {
-					b2 = substr($i, 8)
+				/ofpart_bcm4908: bank 2 / {
+					for (i = 1; i <= NF; i++) {
+						if ($i ~ /^cferam=[0-9][0-9][0-9]$/) {
+							b2 = substr($i, 8)
+						}
+					}
 				}
-			}
-		}
-		END {
-			printf "%s %s\n", (b1 != "" ? b1 : "-"), (b2 != "" ? b2 : "-")
-		}
-	')
-	set -- $parsed
-	b1="${1:-}"
-	b2="${2:-}"
-	[ "$b1" = "-" ] && b1=""
-	[ "$b2" = "-" ] && b2=""
+				END {
+					printf "%s %s\n", (b1 != "" ? b1 : "-"), (b2 != "" ? b2 : "-")
+				}
+			')
+			set -- $parsed
+			[ -z "$b1" ] && [ "${1:-}" != "-" ] && b1="${1:-}"
+			[ -z "$b2" ] && [ "${2:-}" != "-" ] && b2="${2:-}"
+		fi
+	fi
 
-	if [ -n "$b1" ] && [ -z "$b2" ]; then
+	if [ -n "$active_bank" ]; then
+		if [ "$active_bank" = "1" ] && [ -n "$b1" ]; then
+			active_cferam="cferam.$b1"
+		elif [ "$active_bank" = "2" ] && [ -n "$b2" ]; then
+			active_cferam="cferam.$b2"
+		fi
+	elif [ -n "$b1" ] && [ -z "$b2" ]; then
 		active_bank=1
 		active_cferam="cferam.$b1"
 	elif [ -z "$b1" ] && [ -n "$b2" ]; then

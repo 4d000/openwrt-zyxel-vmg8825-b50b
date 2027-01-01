@@ -1,0 +1,29 @@
+From: OpenWrt VMG8825-B50B port
+Subject: [PATCH] brcmfmac: drop own-MAC echoed RX frames on AP interfaces
+
+BCM43664 firmware occasionally loops transmitted multicast/broadcast frames
+back onto the RX ring with the AP interface's own MAC as the Ethernet source
+address. When the AP interface is enslaved to a Linux bridge (e.g. br-lan),
+passing those frames up triggers repeated kernel warnings:
+"br-lan: received packet on phy0-ap0 with own address as source address".
+
+Silently drop such echoed frames in brcmf_netif_rx() for AP-mode interfaces
+(where eth_type_trans() has already set the MAC header in brcmf_rx_hdrpull()).
+
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c
+@@ -416,6 +416,14 @@ void brcmf_netif_rx(struct brcmf_if *ifp
+ 		return;
+ 	}
+ 
++	if (ifp->vif && ifp->vif->wdev.iftype == NL80211_IFTYPE_AP &&
++	    skb_mac_header_was_set(skb) &&
++	    skb->data - skb_mac_header(skb) >= ETH_HLEN &&
++	    ether_addr_equal(eth_hdr(skb)->h_source, ifp->ndev->dev_addr)) {
++		brcmu_pkt_buf_free_skb(skb);
++		return;
++	}
++
+ 	if (skb->pkt_type == PACKET_MULTICAST)
+ 		ifp->ndev->stats.multicast++;
+ 

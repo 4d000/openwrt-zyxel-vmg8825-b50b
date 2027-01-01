@@ -23,7 +23,7 @@ All offsets match [`bcm63138-zyxel-b50b-common.dtsi`](../openwrt-overlay/target/
 
 ### How Broadcom Dual-Bank Boot (`cferam.XXX`) Works
 At power-on, `cferom` (`mtd0`) scans the JFFS2 root directory of **both** `0x00020000` (bank 1) and `0x0bc00000` (bank 2) for `cferam.XXX` (`000`–`999`). It loads `cferam` and `vmlinux.lz` from whichever bank has the **higher** 3-digit suffix (with `(000, 999)` wraparound).
-- Our kernel patch `710-mtd-parsers-ofpart-bcm4908-cferam-active-bank.patch` reads the same `cferam.XXX` numbers at boot (using the identical `(000, 999)` comparison rule) and automatically maps the active bank to `mtd:firmware` (`bootfs` + `ubi`) and the inactive bank to `mtd:firmware_backup`.
+- Our kernel patch `710-mtd-parsers-ofpart-bcm4908-cferam-active-bank.patch` reads the same `cferam.XXX` numbers at boot (using the identical `(000, 999)` comparison rule), maps the active bank to `mtd:firmware` (`bootfs` + `ubi`) and the inactive bank to `mtd:firmware_backup`, and exports permanent read-only module parameters `/sys/module/ofpart/parameters/{active_bank,bank1_cferam,bank2_cferam}`. Together with `/sys/class/mtd/mtd*/offset` and the `/var/run/vmg8825-bootbank.info` boot snapshot, `rpcd/vmg8825`, `vmg8825-bootbank`, and `vmg8825-diag` report the active bank reliably even after `dmesg` wraps around.
 - On every `sysupgrade` or OEM rollback, `platform.sh` calculates the next sequence number so CFE-ROM is guaranteed to boot the newly flashed image cleanly even across `998`/`999`/`000` boundaries.
 - You can inspect both banks read-only or safely switch next-boot banks without a serial cable using [`vmg8825-bootbank`](#e-dual-bank-boot-inspector--switcher-vmg8825-bootbank).
 
@@ -38,10 +38,10 @@ vmg8825-diag
 ```
 Checks:
 - Kernel version, OpenWrt release, uptime, free RAM
-- Active NAND bank & `cferam.XXX` index, `/proc/mtd` layout, and `/overlay` free space (run `ubinfo -a` for detailed UBI PEB/erase-counter info)
-- 4-Core Broadcom Runner `[HW_OFFLOAD]` active conntrack flow count and `/sys/kernel/debug/bcm63138_rdp/hwnat` counters (`conduit`, `active_flows`/`added`/`deleted`, `rejected_non_sf2`, `rejected_unsupported`, `hw_errors` — added in `v2026.11-r7`)
-- Ethernet DSA switch port link states (`lan1`–`lan4`, `wan`)
-- IRQ affinity (`eth0`, PCIe Wi-Fi) & RPS masks
+- Active NAND bank & `cferam.XXX` index (via `/sys/class/mtd/mtd*/offset`, `/sys/module/ofpart/parameters/{active_bank,bank1_cferam,bank2_cferam}`, and `/var/run/vmg8825-bootbank.info` — immune to `dmesg` wraparound), `/proc/mtd` layout, and `/overlay` free space (run `ubinfo -a` for detailed UBI PEB/erase-counter info)
+- 4-Core Broadcom Runner `[OFFLOAD]` active conntrack flow count (`/proc/net/nf_conntrack`) and `/sys/kernel/debug/bcm63138_rdp/hwnat` counters (`conduit`, `active_flows`/`added`/`deleted`, `rejected_non_sf2`, `rejected_unsupported`, `hw_errors` — added in `v2026.11-r7`)
+- Ethernet DSA switch port link states (`lan1`–`lan4`, `wan`; unplugged ports report `down`)
+- IRQ affinity (`eth0` on CPU1, PCIe RC0 `0000:` 5 GHz on CPU0, PCIe RC1 `0001:` 2.4 GHz on CPU1) & RPS masks
 - Both Wi-Fi radios: active firmware versions and sources (`linux-firmware` vs local OEM extract; `BCM43664` + `BCM43602` on VMG8825-B50B, or dual `BCM43664` + optional calibration status on VMG8828-B50B)
 
 ### B. Local Hardware / MRD Backup Inspector (`vmg8825_mrd_info.py`)
@@ -132,11 +132,11 @@ Advanced commands (unlocked on `CFE 1.0.38-118.8` / Multiboot 1.3 via `ATSE VMG8
 
 ```sh
 # 1. Confirm 4-Core Broadcom Runner HW NAT is offloading active flows:
-grep -c HW_OFFLOAD /proc/net/nf_conntrack
-grep HW_OFFLOAD /proc/net/nf_conntrack | head -n 5
+grep -c '\[OFFLOAD\]' /proc/net/nf_conntrack
+grep '\[OFFLOAD\]' /proc/net/nf_conntrack | head -n 5
 cat /sys/kernel/debug/bcm63138_rdp/hwnat
 
-# 2. Check per-CPU IRQ distribution (eth0 IRQ on CPU1, RPS / Wi-Fi txflow spread across cores):
+# 2. Check per-CPU IRQ distribution (eth0 & 2.4 GHz PCIe RC1 on CPU1, 5 GHz PCIe RC0 on CPU0):
 cat /proc/interrupts | grep -E "eth0|brcm|pcie|xhci"
 
 # 3. Inspect 5 GHz client PHY rate (e.g. 866.7 MBit/s VHT-MCS 9 80MHz):

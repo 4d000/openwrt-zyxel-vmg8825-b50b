@@ -15,11 +15,11 @@ zyxel,vmg8828-b50b)
 	ucidef_set_led_netdev "port3" "Port 3" "green:lan3" "lan3" "link tx rx"
 	ucidef_set_led_netdev "port4" "Port 4" "green:lan4" "lan4" "link tx rx"
 	ucidef_set_led_netdev "internet" "Internet" "green:wan-online" "wan" "link tx rx"
-	ucidef_set_led_netdev "link" "Link" "green:wan" "br-lan" "link"
-	# Front "LAN" lamp is multiplexed across BOTH aggregate pins: it only lights when
-	# gpio0 23 and gpio0 24 are driven together, so both share the same trigger.
-	ucidef_set_led_netdev "lan_a" "LAN" "green:lan-aggregate-link" "br-lan" "link"
-	ucidef_set_led_netdev "lan_b" "LAN" "green:lan-aggregate-act" "br-lan" "link"
+	ucidef_set_led_netdev "link" "Link" "green:wan" "wan" "link"
+	_ucidef_set_led_trigger "sfp" "SFP" "green:sfp" "sfp-sfp:present"
+	# Front "LAN" aggregate LEDs (green:lan-aggregate-link / green:lan-aggregate-act) are
+	# driven dynamically from physical lan1..lan4 carrier state via /lib/vmg8825-tuning.sh
+	# so the lamp turns OFF when all Ethernet cables are unplugged.
 	# NOTE: the panel lamps are bound to the RADIO, not the band. Verified by sysfs:
 	#   green:wlan-5g_1 -> 0000:01:00.0 (phy0) = "2.4G" lamp
 	#   green:wlan-5g   -> 0001:01:00.0 (phy1) = "5G"   lamp
@@ -35,8 +35,9 @@ zyxel,vmg8825-b50b)
 	ucidef_set_led_netdev "lan2" "LAN2" "green:lan2" "lan2"
 	ucidef_set_led_netdev "lan3" "LAN3" "green:lan3" "lan3"
 	ucidef_set_led_netdev "lan4" "LAN4" "green:lan4" "lan4"
-	ucidef_set_led_netdev "lan_link" "LAN Link" "green:lan-aggregate-link" "br-lan" "link"
-	ucidef_set_led_netdev "lan_act" "LAN Activity" "green:lan-aggregate-act" "br-lan" "link tx rx"
+	_ucidef_set_led_trigger "sfp" "SFP" "green:sfp" "sfp-sfp:present"
+	# Front "LAN" aggregate LEDs (green:lan-aggregate-link / green:lan-aggregate-act) are
+	# driven dynamically from physical lan1..lan4 carrier state via /lib/vmg8825-tuning.sh.
 	ucidef_set_led_netdev "wlan2g" "WLAN 2.4G" "green:wlan-2g" "phy1-ap0" "link tx rx"
 	ucidef_set_led_netdev "wlan5g" "WLAN 5G" "green:wlan-5g" "phy0-ap0" "link tx rx"
 	;;

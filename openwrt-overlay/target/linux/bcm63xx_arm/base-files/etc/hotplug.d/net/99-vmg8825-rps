@@ -1,5 +1,14 @@
 #!/bin/sh
 
+. /lib/vmg8825-tuning.sh
+
+case "$INTERFACE" in
+lan[1-4])
+	vmg8825_update_lan_leds
+	exit 0
+	;;
+esac
+
 [ "$ACTION" = "add" ] || [ "$ACTION" = "move" ] || exit 0
 
 vmg8825_apply_uci_txpower() {
@@ -98,11 +107,11 @@ vmg8825_apply_uci_txpower() {
 }
 
 if [ "$INTERFACE" = "eth0" ]; then
-	[ -w /sys/class/net/eth0/queues/rx-0/rps_cpus ] && echo 1 > /sys/class/net/eth0/queues/rx-0/rps_cpus
-	ETH_IRQ=$(awk -F: '/eth0/{gsub(/ /,"",$1); print $1; exit}' /proc/interrupts)
-	[ -n "$ETH_IRQ" ] && [ -w "/proc/irq/$ETH_IRQ/smp_affinity" ] && echo 2 > "/proc/irq/$ETH_IRQ/smp_affinity" 2>/dev/null || true
+	vmg8825_tune_eth0
 elif [ -e "/sys/class/net/$INTERFACE/phy80211" ]; then
-	[ -w "/sys/class/net/$INTERFACE/queues/rx-0/rps_cpus" ] && echo 3 > "/sys/class/net/$INTERFACE/queues/rx-0/rps_cpus"
+	vmg8825_tune_wifi_irq
+	vmg8825_tune_wifi_rps "$INTERFACE"
+	vmg8825_update_wifi_sta_led "$INTERFACE"
 	case "$INTERFACE" in
 	wlan[0-9]*)
 		# Skip debounced fw4 reload on raw initial brcmfmac netdevs before rename
@@ -123,9 +132,11 @@ elif [ -e "/sys/class/net/$INTERFACE/phy80211" ]; then
 		sleep 5
 		if [ -d "/sys/class/net/$INTERFACE" ]; then
 			vmg8825_apply_uci_txpower "$INTERFACE"
-			[ -w "/sys/class/net/$INTERFACE/queues/rx-0/rps_cpus" ] && echo 3 > "/sys/class/net/$INTERFACE/queues/rx-0/rps_cpus"
+			vmg8825_tune_wifi_irq
+			vmg8825_tune_wifi_rps "$INTERFACE"
+			vmg8825_update_wifi_sta_led "$INTERFACE"
 		fi
-		[ -w /sys/class/net/eth0/queues/rx-0/rps_cpus ] && echo 1 > /sys/class/net/eth0/queues/rx-0/rps_cpus
+		vmg8825_tune_eth0
 		CUR_TOK=$(cat "$TOK_FILE" 2>/dev/null)
 		[ -n "$FW4_TOK" ] && [ "$CUR_TOK" = "$FW4_TOK" ] && fw4 reload >/dev/null 2>&1
 	) </dev/null >/dev/null 2>&1 &

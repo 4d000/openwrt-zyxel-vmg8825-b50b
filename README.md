@@ -72,7 +72,7 @@ WindTre marketed multiple Zyxel models in nearly identical white housings under 
 | **USB 3.0 (Storage / UAS / Extroot)** | Working | Full xHCI USB 3.0 + `kmod-usb-storage-uas` |
 | **LEDs, Buttons, Sensors & Safety** | Working | Per-port LAN/WAN/Internet/Wi-Fi LEDs + `vmg8825-leds` presets, Reset button (incl. OC safe-boot), PVTMON `hwmon` die temp/voltage, dynamic `cpufreq` + automatic kernel thermal throttling (`75/85/105 °C`), hardware TRNG (`iproc-rng200`), and hardware watchdog (`bcm7038-wdt`) |
 | **LuCI Web Interface (HTTPS)** | Working | Pre-installed on `https://192.168.1.1` with OpenSSL TLS + built-in **BCM63138 Hardware & Offload** Status → Overview card (live die temp, 1VD core voltage, CPU freq/governor/OC profile, Runner HW NAT flows, active NAND bank — zero extra packages) |
-| **WPA3-SAE (AP Mode)** | Not supported | Hardware/firmware limitation of BCM43664/BCM43602 FullMAC (even stock V5.17 lacks AP SAE). Use **WPA2-PSK (CCMP) + 802.11w PMF**. |
+| **WPA3-SAE & 802.11w PMF (AP Mode)** | Not supported | Hardware/firmware limitation of `BCM43664`/`BCM43602` FullMAC (`brcmfmac` OEM firmware does not advertise `AES-CMAC`/`BIP` PMF ciphers or AP SAE, even on stock V5.17). Use **WPA2-PSK (CCMP)** (`psk2`) with `wpa_disable_eapol_key_retries='1'`. |
 | **xDSL / VDSL2 Modem** | Not supported | Proprietary Broadcom closed-source xDSL PHY/firmware (unsupported across all mainline OpenWrt Broadcom targets). |
 | **VoIP / FXS Phone Ports** | Not supported | Proprietary Broadcom closed-source SLIC/DSP stack. |
 | **SFP Cage** | WIP / Not working yet | I2C EEPROM/DOM probing works (`kmod-sfp`), BCM63138 SerDes bring-up is open for contributions. |

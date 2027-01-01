@@ -8,6 +8,12 @@
 
 set -u
 
+MTD_SYSFS_DIR="${VMG8825_MTD_SYSFS_DIR:-/sys/class/mtd}"
+OFPART_PARAM_DIR="${VMG8825_OFPART_PARAM_DIR:-/sys/module/ofpart/parameters}"
+BOOTBANK_INFO_FILE="${VMG8825_BOOTBANK_INFO_FILE:-/var/run/vmg8825-bootbank.info}"
+CONNTRACK_FILE="${VMG8825_CONNTRACK_FILE:-/proc/net/nf_conntrack}"
+NET_DIR="${VMG8825_NET_DIR:-/sys/class/net}"
+
 MODEL=$(cat /tmp/sysinfo/model 2>/dev/null || echo "Zyxel VMG8825-B50B")
 echo "================================================================"
 echo " ${MODEL} OpenWrt Diagnostic Report"
@@ -90,20 +96,43 @@ fi
 
 echo ""
 echo "--- Active NAND Bank & MTD Layout ---"
-dmesg | grep -E 'ofpart_bcm4908|bcm63138_rdp|L2C-310' | tail -n 10 || true
-cat /proc/mtd
+active_bank=""
+for m in "$MTD_SYSFS_DIR"/mtd*; do
+	[ -r "$m/name" ] && [ -r "$m/offset" ] || continue
+	[ "$(cat "$m/name" 2>/dev/null || true)" = "firmware" ] || continue
+	case "$(cat "$m/offset" 2>/dev/null || true)" in
+		131072|0x20000|0x00020000) active_bank="1"; break ;;
+		197132288|0xbc00000|0x0bc00000) active_bank="2"; break ;;
+	esac
+done
+if [ -z "$active_bank" ] && [ -r "$OFPART_PARAM_DIR/active_bank" ]; then
+	pbank=$(cat "$OFPART_PARAM_DIR/active_bank" 2>/dev/null || true)
+	case "$pbank" in
+		1|2) active_bank="$pbank" ;;
+	esac
+fi
+if [ -n "$active_bank" ]; then
+	echo "Active NAND Bank: Bank ${active_bank}"
+fi
+if [ -s "$BOOTBANK_INFO_FILE" ]; then
+	cat "$BOOTBANK_INFO_FILE"
+	dmesg 2>/dev/null | grep -E 'bcm63138_rdp|L2C-310' | tail -n 10 || true
+else
+	dmesg 2>/dev/null | grep -E 'ofpart_bcm4908|bcm63138_rdp|L2C-310' | tail -n 10 || true
+fi
+[ -r /proc/mtd ] && cat /proc/mtd || true
 echo ""
 df -h / /overlay /tmp 2>/dev/null || df -h
 
 echo ""
 echo "--- Broadcom Runner Hardware NAT Offload ---"
-fw_sw=$(uci -q get firewall.@defaults[0].flow_offloading || echo "unset")
-fw_hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo "unset")
+fw_sw=$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || echo "unset")
+fw_hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo "unset")
 echo "UCI flow_offloading=${fw_sw} flow_offloading_hw=${fw_hw}"
-if [ -r /proc/net/nf_conntrack ]; then
-	total_flows=$(wc -l < /proc/net/nf_conntrack | tr -d ' ')
-	hw_flows=$(grep -c 'HW_OFFLOAD' /proc/net/nf_conntrack 2>/dev/null) || true
-	echo "Active conntrack flows: ${total_flows} (HW_OFFLOAD: ${hw_flows:-0})"
+if [ -r "$CONNTRACK_FILE" ]; then
+	total_flows=$(wc -l < "$CONNTRACK_FILE" | tr -d ' ')
+	offload_flows=$(grep -c '\[OFFLOAD\]' "$CONNTRACK_FILE" 2>/dev/null) || true
+	echo "Active conntrack flows: ${total_flows} (OFFLOAD: ${offload_flows:-0})"
 fi
 if [ -r /sys/kernel/debug/bcm63138_rdp/hwnat ]; then
 	grep -E '^(conduit|active_flows|rejected_)' /sys/kernel/debug/bcm63138_rdp/hwnat || true
@@ -112,11 +141,15 @@ fi
 echo ""
 echo "--- Ethernet DSA Switch Link States ---"
 for p in lan1 lan2 lan3 lan4 wan; do
-	if [ -d "/sys/class/net/$p" ]; then
-		carrier=$(cat "/sys/class/net/$p/carrier" 2>/dev/null || echo "down")
-		speed=$(cat "/sys/class/net/$p/speed" 2>/dev/null || echo "-")
-		duplex=$(cat "/sys/class/net/$p/duplex" 2>/dev/null || echo "-")
-		echo "  $p: carrier=${carrier} speed=${speed}Mbps duplex=${duplex}"
+	if [ -d "${NET_DIR}/$p" ]; then
+		carrier=$(cat "${NET_DIR}/$p/carrier" 2>/dev/null || echo "0")
+		if [ "$carrier" != "1" ]; then
+			echo "  $p: down"
+		else
+			speed=$(cat "${NET_DIR}/$p/speed" 2>/dev/null || echo "-")
+			duplex=$(cat "${NET_DIR}/$p/duplex" 2>/dev/null || echo "-")
+			echo "  $p: carrier=${carrier} speed=${speed}Mbps duplex=${duplex}"
+		fi
 	fi
 done
 

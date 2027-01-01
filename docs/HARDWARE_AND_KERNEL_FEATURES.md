@@ -11,7 +11,9 @@ Central technical reference and implementation tracker for custom Linux 6.18 ker
 | **4-Core Runner Hardware NAT (`bcm63138_rdp`)** | `bcm63138_rdp` + `nf_flow_table` | **Live-Tested** | 940+ Mbps LAN/WAN NAT at ~6–7% CPU |
 | **Boot-Time Zero-Drift Overclocking** | [`714-clk-bcm-iproc-armpll-bcm63138-overclock.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/714-clk-bcm-iproc-armpll-bcm63138-overclock.patch) | **Live-Tested** | `stock` (1000 MHz), `oc1250` (stock V), `oc1400` (1020 mV AVS); Reset-button safe-boot; pre-built releases + `vmg8825-upgrade --oc` |
 | **Live PVTMON `hwmon` Sensor Driver** | [`715-hwmon-add-bcm63138-pvtmon.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/715-hwmon-add-bcm63138-pvtmon.patch) | **Live-Tested** | Integrated in `bcm63138.dtsi` + `config-6.18`; exposes SoC die temp + `1VD` core rail via `/sys/class/hwmon/` and `lm-sensors` |
-| **Custom LED Indicators & Thermal Alert** | [`scripts/vmg8825-leds`](../scripts/vmg8825-leds) (`/usr/bin/vmg8825-leds`) | **Live-Tested** | Presets (`default`, `wireguard`, `usb`) + cron-ready `thermal-check` reading `bcm63138_pvtmon` |
+| **Custom LED Indicators & Thermal Alert** | [`scripts/vmg8825-leds`](../scripts/vmg8825-leds) + `lib/vmg8825-tuning.sh` | **Live-Tested** | Presets (`default`, `wireguard`, `usb`) with `--persist` UCI save/clear, physical `lan1`–`lan4` aggregate / `sfp-sfp:present` / STA-only Wi-Fi LED tracking, and cron-ready `thermal-check` |
+| **PCIe MSI Affinity & Wi-Fi/CPU Tuning** | [`704-pci-pcie-brcmstb-add-bcm63138-support.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/704-pci-pcie-brcmstb-add-bcm63138-support.patch) + `lib/vmg8825-tuning.sh` | **Live-Tested** | `brcm_msi_set_affinity()` forwards MSI affinity to parent GIC SPI; `vmg8825_tune_wifi_irq()` pins `0000:` (5 GHz) → CPU0 and `0001:` (2.4 GHz) → CPU1; boot-time `ondemand` tuning (`up_threshold=50`, `sampling_down_factor=10`, `io_is_busy=1`) |
+| **Wi-Fi MBSS & AP RX Echo Fixes (`brcmfmac`)** | [`879`](../openwrt-overlay/package/kernel/mac80211/patches/brcm/879-brcmfmac-drop-own-mac-ap-rx-echo.patch) + [`880`](../openwrt-overlay/package/kernel/mac80211/patches/brcm/880-brcmfmac-fix-mbss-stop-start-ap.patch) | **Integrated** | Drops AP own-MAC RX echo frames in `brcmf_netif_rx()` (`879`) and fixes secondary MBSS `stop_ap`/`start_ap` via per-BSS `bss` iovar (`880`); `BCM43664` OEM firmware lacks `AES-CMAC`/`BIP` PMF (use `psk2` + `wpa_disable_eapol_key_retries='1'`) |
 | **50 MHz `periph_clk` Clocksource** | [`716-clocksource-bcm63138-periph-timer.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/716-clocksource-bcm63138-periph-timer.patch) | **Live-Tested** | Timer Channel 3 (`0xfffe8080`, 30-bit 50 MHz, rating 350); verified `0.00%` drift across dynamic frequency transitions |
 | **Dynamic `cpufreq` Scaling (`PLLARMC.MDIV`)** | [`717-clk-bcm63138-armpll-cpufreq.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/717-clk-bcm63138-armpll-cpufreq.patch) | **Live-Tested** | 3 dynamic OPPs (50% / 67% / 100% of boot clock, default `ondemand` governor); `global_timer` disabled in DT |
 | **Automatic Kernel Thermal Throttling** | `715` + `717` + `bcm63138.dtsi` + `config-6.18` | **Integrated** | `cpu-thermal` zone (`step_wise` governor): passive throttling at `75 °C` / `85 °C` (`5 °C` hysteresis) via `cpufreq` `cdev0`, critical shutdown at `105 °C` |
@@ -155,7 +157,7 @@ On BCM63138, `arm_global_timer` and `arm_twd_timer` both derive from `axi_clk = 
 Because Broadcom's **4-core Runner HW NAT** handles standard Gigabit LAN/WAN routing off-CPU, the ARM Cortex-A9 cores spend **90–95%+ of daily uptime nearly idle**.
 
 - **Cooler 24/7 idle operation & hardware longevity:** Under `ondemand` (default), the CPU and L2 cache drop to **50% clock** (`500 MHz` stock, `625 MHz` OC1250, `700 MHz` OC1400) at idle, cutting dynamic switching power ($P_{\text{dyn}} \propto f \cdot V^2$) roughly in half inside the passively cooled enclosure.
-- **Instant full-speed burst:** Under WireGuard, OpenVPN, SQM/CAKE, AdGuard Home, USB/Samba, or LuCI load, `ondemand` scales immediately to **100% clock** (`1000` / `1250` / `1400 MHz`) and drops back when idle.
+- **Instant full-speed burst:** Under WireGuard, OpenVPN, SQM/CAKE, AdGuard Home, USB/Samba, or LuCI load, `ondemand` scales immediately to **100% clock** (`1000` / `1250` / `1400 MHz`) and drops back when idle. At boot, `lib/vmg8825-tuning.sh` (`vmg8825_tune_cpufreq()`) tunes `cpufreq/ondemand` to `up_threshold=50`, `sampling_down_factor=10`, and `io_is_busy=1` for snappy ramp-up without unnecessary frequency thrashing.
 - **Zero clock drift & zero HW NAT impact:** `bcm63138_periph_timer` runs off the independent 50 MHz `periph_clk` (verified `0.00%` drift across `700 / 933 / 1400 MHz`), and Runner HW NAT operates on its own clock domain.
 - **Trade-off (when to pin `performance`):** Each `PLLARMC.MDIV` step executes inside `stop_machine()` (~50 µs brief pause across both cores). For normal routing, VPN, and NAS use this is imperceptible; if you run ultra-latency-sensitive **software-only** SQM/CAKE at high line rates and want zero transition jitter, switch live to `performance` without rebooting:
   ```sh
@@ -181,10 +183,10 @@ Defined in [`bcm63138-zyxel-b50b-common.dtsi`](../openwrt-overlay/target/linux/b
 | `green:wan` | `leds@22` | Front WAN / Link (green) | `wan` (VMG8825) / `br-lan` (VMG8828) |
 | `green:dsl` / `amber:dsl` | `leds@17` / `leds@21` | Unused (xDSL unsupported) | Default WireGuard LED on VMG8825 (`led@17` aliases Link on VMG8828) |
 | `green:phone` / `amber:phone` | `leds@27` / `leds@29` | Unused (VoIP unsupported) | Default USB LED on VMG8825; default WireGuard / USB LEDs on VMG8828 |
-| `green:sfp` | `gpio0 20` | Unused (SFP disabled) | Available spare LED on both boards |
+| `green:sfp` | `gpio0 20` | SFP module presence | Uses `sfp-sfp:present` trigger by default; still available as a spare LED |
 | `green:lan1`–`green:lan4` | `leds@10`–`13` | Back-panel LAN1–LAN4 | Per-port `netdev` (`link tx rx`) |
-| `green:lan-aggregate-link` / `-act` | `gpio0 23` / `24` | Front "LAN" aggregate | Multiplexed on VMG8828 |
-| `green:wlan-2g` / `green:wlan-5g` | `brcmfmac` | Front Wi-Fi 2.4G / 5G | On VMG8828: `green:wlan-5g_1` (2.4G lamp) & `green:wlan-5g` (5G lamp) |
+| `green:lan-aggregate-link` / `-act` | `gpio0 23` / `24` | Front "LAN" aggregate | Tracks physical DSA ports `lan1`–`lan4` (not `br-lan`) via `lib/vmg8825-tuning.sh` (multiplexed on VMG8828) |
+| `green:wlan-2g` / `green:wlan-5g` | `brcmfmac` | Front Wi-Fi 2.4G / 5G | Dynamically follows `phy*-sta*` when in STA-only mode; on VMG8828: `green:wlan-5g_1` (2.4G lamp) & `green:wlan-5g` (5G lamp) |
 | `red:wps-2g` / `red:wps-5g` | `gpio1 5` / `4` | Off | WPS indicators |
 
 ### Usage & Presets
@@ -194,19 +196,22 @@ Defined in [`bcm63138-zyxel-b50b-common.dtsi`](../openwrt-overlay/target/linux/b
 vmg8825-leds status
 
 # 2. Bind an unused front-panel LED to WireGuard tunnel activity (link+tx+rx):
-vmg8825-leds preset wireguard           # Uses wg0 on green:dsl (VMG8825) / green:phone (VMG8828)
-vmg8825-leds preset wireguard wg1 green:sfp   # Custom interface and LED
+#    Add --persist to save the LED rule into UCI /etc/config/system across reboots:
+vmg8825-leds preset wireguard                     # Uses wg0 on green:dsl (VMG8825) / green:phone (VMG8828)
+vmg8825-leds preset wireguard --persist wg1 green:sfp   # Custom interface and LED, persisted in UCI
 
 # 3. Bind an unused front-panel LED to USB / disk activity:
 #    (Uses usbport via kmod-usb-ledtrig-usbport, bundled in release images, else disk-activity / usb-host)
 vmg8825-leds preset usb
-vmg8825-leds preset usb green:sfp
+vmg8825-leds preset usb --persist green:sfp
 
 # 4. Run a one-shot thermal check (blinks red:wan-online at 200ms/200ms if >= 75 C):
 vmg8825-leds thermal-check 75
 
-# 5. Restore standard OpenWrt LED triggers:
+# 5. Restore standard OpenWrt LED triggers (uses max_brightness for green:power;
+#    add --persist to also clear saved UCI preset entries):
 vmg8825-leds preset default
+vmg8825-leds preset default --persist
 ```
 
 ### 1-Line Cron Thermal Alert
@@ -225,7 +230,7 @@ Then reload cron:
 
 ### Built-In Status → Overview Card (Zero Extra Packages)
 Every image ships with a lightweight, zero-dependency **"BCM63138 Hardware & Offload"** card built directly into **LuCI → Status → Overview**:
-- **Backend (`rpcd`):** `openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/libexec/rpcd/vmg8825` (installed at `/usr/libexec/rpcd/vmg8825`) exposes `ubus call vmg8825 status` returning live `temp_mc`, `core_mv`, `cpu_cur_khz`/`cpu_max_khz`/`cpu_min_khz`, `governor`, `oc_profile`, `hwnat_enabled`/`hwnat_active`/`hwnat_added`/`hwnat_errors`, and `active_bank`/`active_cferam`.
+- **Backend (`rpcd`):** `openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/libexec/rpcd/vmg8825` (installed at `/usr/libexec/rpcd/vmg8825`) exposes `ubus call vmg8825 status` returning live `temp_mc`, `core_mv`, `cpu_cur_khz`/`cpu_max_khz`/`cpu_min_khz`, `governor`, `oc_profile`, `hwnat_enabled`/`hwnat_active`/`hwnat_added`/`hwnat_errors`, and `active_bank`/`active_cferam` (resolved permanently from `/sys/class/mtd/mtd*/offset`, `/sys/module/ofpart/parameters/{active_bank,bank1_cferam,bank2_cferam}`, and `/var/run/vmg8825-bootbank.info` — immune to `dmesg` ring-buffer wraparound).
 - **ACL:** `openwrt-overlay/target/linux/bcm63xx_arm/base-files/usr/share/rpcd/acl.d/luci-mod-status-vmg8825.json` grants read-only access to `ubus: { "vmg8825": ["status"] }`.
 - **Frontend View:** `openwrt-overlay/target/linux/bcm63xx_arm/base-files/www/luci-static/resources/view/status/include/15_vmg8825.js` renders live **SoC Die Temperature**, **Core Voltage (1VD)**, **CPU Frequency / Governor / OC Profile**, **Broadcom Runner HW NAT** flow counters, and **Active NAND Bank** out of the box with no extra packages required.
 
@@ -260,6 +265,12 @@ SoC Die:      +48.4°C  (high = +118.5°C, crit = +133.2°C)
 ### Active Out of the Box
 - **Hardware TRNG (`iproc-rng200`):** Enabled in `bcm63138.dtsi` (`rng@300` at `0xfffe8300`, `compatible = "brcm,iproc-rng200"`) and `config-6.18` (`CONFIG_HW_RANDOM_IPROC_RNG200=y`). Exposes `/dev/hwrng` (`rng_current = iproc-rng200`) and seeds Linux's kernel CRNG automatically at boot.
 - **Hardware Watchdog (`bcm7038-wdt`):** Enabled in `bcm63138.dtsi` (`watchdog@a8` at `0xfffe80a8`, `compatible = "brcm,bcm6345-wdt"`) and `config-6.18` (`CONFIG_BCM7038_WDT=y`). Exposes `/dev/watchdog` and `/dev/watchdog0` with a **30 s timeout** fed every **5 s** by `procd` (verify live via `ubus call system watchdog`), automatically recovering the router on any hard lockup.
+
+### Wi-Fi (`brcmfmac`) & PCIe MSI Notes
+- **PCIe MSI Affinity Steering (`704` + `lib/vmg8825-tuning.sh`):** [`704-pci-pcie-brcmstb-add-bcm63138-support.patch`](../openwrt-overlay/target/linux/bcm63xx_arm/patches-6.18/704-pci-pcie-brcmstb-add-bcm63138-support.patch) implements `brcm_msi_set_affinity()` in `pcie-brcmstb`, forwarding MSI affinity requests to the parent GIC SPI. `vmg8825_tune_wifi_irq()` (invoked from `etc/init.d/vmg8825-irq` and `etc/hotplug.d/net/99-vmg8825-rps`) pins PCIe RC0 (`0000:`, 5 GHz) to `CPU0` and PCIe RC1 (`0001:`, 2.4 GHz) to `CPU1`.
+- **MBSS `stop_ap`/`start_ap` Fix (`880`):** [`880-brcmfmac-fix-mbss-stop-start-ap.patch`](../openwrt-overlay/package/kernel/mac80211/patches/brcm/880-brcmfmac-fix-mbss-stop-start-ap.patch) switches secondary MBSS AP teardown from radio-wide `BRCMF_C_DOWN` to the per-BSS `bss` iovar and re-enables secondary MBSS APs when the primary AP starts. On encrypted multi-SSID setups, a full `wifi down radio0 && sleep 3 && wifi up radio0` is still recommended if a reload only touches the primary BSS (since firmware `WLC_DOWN` can clear secondary GTK keys).
+- **AP Own-MAC RX Echo Filter (`879`):** [`879-brcmfmac-drop-own-mac-ap-rx-echo.patch`](../openwrt-overlay/package/kernel/mac80211/patches/brcm/879-brcmfmac-drop-own-mac-ap-rx-echo.patch) drops AP own-MAC RX echo frames in `brcmf_netif_rx()`, silencing `br-lan: received packet on phy0-ap0 with own address as source address` kernel log spam.
+- **802.11w PMF / WPA3-SAE Limitation (`BCM43664`):** `BCM43664` (`brcmfmac` OEM firmware) does not advertise `AES-CMAC` (`BIP`) / 802.11w PMF ciphers or AP-mode WPA3-SAE. Use `psk2` (WPA2-CCMP) with `wpa_disable_eapol_key_retries='1'`; do **not** enable `ieee80211w` or WPA3-SAE.
 
 ### Not Planned / Incompatible: Broadcom SPU-M Hardware Crypto
 Mainline Linux's Broadcom SPU-M crypto driver (`drivers/crypto/bcm/`, `CONFIG_CRYPTO_DEV_BCM_SPU`) is **hardware-incompatible** with BCM63138:

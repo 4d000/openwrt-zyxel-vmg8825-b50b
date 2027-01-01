@@ -11,26 +11,30 @@ set -u
 LED_DIR="${VMG8825_LEDS_DIR:-/sys/class/leds}"
 HWMON_DIR="${VMG8825_HWMON_DIR:-/sys/class/hwmon}"
 BOARD_FILE="${VMG8825_BOARD_FILE:-/tmp/sysinfo/board_name}"
+UCI_BIN="${VMG8825_UCI_BIN:-uci}"
 
 usage() {
 	cat <<'EOF'
 Usage: vmg8825-leds <command> [args...]
 
 Commands:
-  status                            List all detected LEDs, triggers, and SoC temp
-  preset default                    Restore default OpenWrt LED triggers
-  preset wireguard [iface] [led]    Bind front LED to netdev link+tx+rx (default: wg0)
-  preset usb [led]                  Bind front LED to USB/disk activity
-  thermal-check [warn_c] [led]      Blink red LED if SoC temp >= warn_c (default: 75 C)
-  help                              Show this help message
+  status                                       List all detected LEDs, triggers, and SoC temp
+  preset default [--persist]                   Restore default OpenWrt LED triggers
+  preset wireguard [--persist] [iface] [led]   Bind front LED to netdev link+tx+rx (default: wg0)
+  preset usb [--persist] [led]                 Bind front LED to USB/disk activity
+  thermal-check [warn_c] [led]                 Blink red LED if SoC temp >= warn_c (default: 75 C)
+  help                                         Show this help message
+
+Options:
+  --persist                                    Save (or remove for default) UCI system LED config
 
 Examples:
   vmg8825-leds status
   vmg8825-leds preset wireguard wg0
-  vmg8825-leds preset wireguard wg0 green:dsl
-  vmg8825-leds preset usb
+  vmg8825-leds preset wireguard --persist wg0 green:dsl
+  vmg8825-leds preset usb --persist
   vmg8825-leds thermal-check 75
-  vmg8825-leds preset default
+  vmg8825-leds preset default --persist
 
 Cron thermal alert (check every minute, alert at >= 75 C):
   * * * * * /usr/bin/vmg8825-leds thermal-check 75 >/dev/null 2>&1
@@ -215,13 +219,42 @@ cmd_status() {
 }
 
 cmd_preset_default() {
+	persist=0
+	for arg in "$@"; do
+		case "$arg" in
+			--persist) persist=1 ;;
+			*)
+				echo "Error: unknown option '${arg}' for preset default" >&2
+				return 1
+				;;
+		esac
+	done
+
+	if [ "$persist" = "1" ]; then
+		if ! command -v "$UCI_BIN" >/dev/null 2>&1; then
+			echo "Error: uci not found; cannot persist LED preset." >&2
+			return 1
+		fi
+		"$UCI_BIN" -q delete system.led_vmg8825_wireguard || true
+		"$UCI_BIN" -q delete system.led_vmg8825_usb || true
+		"$UCI_BIN" commit system || return 1
+	fi
+
 	for led in green:dsl amber:dsl green:phone amber:phone green:sfp red:wan-online red:fault; do
 		set_led_off "$led"
 	done
 
 	if [ -x /etc/init.d/led ]; then
 		/etc/init.d/led restart
-		echo "Restored default OpenWrt LED triggers via /etc/init.d/led."
+		if [ -r /lib/vmg8825-tuning.sh ]; then
+			. /lib/vmg8825-tuning.sh
+			vmg8825_update_lan_leds
+		fi
+		if [ "$persist" = "1" ]; then
+			echo "Restored default OpenWrt LED triggers via /etc/init.d/led and cleared persisted presets."
+		else
+			echo "Restored default OpenWrt LED triggers via /etc/init.d/led."
+		fi
 		return 0
 	fi
 
@@ -230,15 +263,38 @@ cmd_preset_default() {
 		if trigger_supported "green:power" "default-on"; then
 			set_trigger "green:power" "default-on"
 		else
-			printf '1\n' > "${LED_DIR}/green:power/brightness" 2>/dev/null || true
+			max_bri=$(cat "${LED_DIR}/green:power/max_brightness" 2>/dev/null || echo 1)
+			printf '%s\n' "$max_bri" > "${LED_DIR}/green:power/brightness" 2>/dev/null || true
 		fi
 	fi
-	echo "Reset custom LEDs to default state."
+	if [ "$persist" = "1" ]; then
+		echo "Reset custom LEDs to default state and cleared persisted presets."
+	else
+		echo "Reset custom LEDs to default state."
+	fi
 }
 
 cmd_preset_wireguard() {
-	iface="${1:-wg0}"
-	led="${2:-}"
+	persist=0
+	iface=""
+	led=""
+	for arg in "$@"; do
+		case "$arg" in
+			--persist) persist=1 ;;
+			-*)
+				echo "Error: unknown option '${arg}' for preset wireguard" >&2
+				return 1
+				;;
+			*)
+				if [ -z "$iface" ]; then
+					iface="$arg"
+				elif [ -z "$led" ]; then
+					led="$arg"
+				fi
+				;;
+		esac
+	done
+	iface="${iface:-wg0}"
 	board=$(get_board)
 
 	if [ -z "$led" ]; then
@@ -266,14 +322,69 @@ cmd_preset_wireguard() {
 	printf '1\n' > "${LED_DIR}/${led}/tx" || return 1
 	printf '1\n' > "${LED_DIR}/${led}/rx" || return 1
 
+	if [ "$persist" = "1" ]; then
+		if ! command -v "$UCI_BIN" >/dev/null 2>&1; then
+			echo "Error: uci not found; cannot persist LED preset." >&2
+			return 1
+		fi
+		"$UCI_BIN" -q delete system.led_vmg8825_wireguard || true
+		"$UCI_BIN" set system.led_vmg8825_wireguard='led' || return 1
+		"$UCI_BIN" set system.led_vmg8825_wireguard.name='WireGuard' || return 1
+		"$UCI_BIN" set system.led_vmg8825_wireguard.sysfs="$led" || return 1
+		"$UCI_BIN" set system.led_vmg8825_wireguard.trigger='netdev' || return 1
+		"$UCI_BIN" set system.led_vmg8825_wireguard.dev="$iface" || return 1
+		"$UCI_BIN" set system.led_vmg8825_wireguard.mode='link tx rx' || return 1
+		"$UCI_BIN" commit system || return 1
+	fi
+
 	if [ ! -d "/sys/class/net/${iface}" ]; then
 		echo "Note: interface '${iface}' is not up yet; LED will activate once '${iface}' appears." >&2
 	fi
-	echo "Bound '${led}' -> netdev (${iface}: link+tx+rx)."
+	if [ "$persist" = "1" ]; then
+		echo "Bound '${led}' -> netdev (${iface}: link+tx+rx) and persisted to UCI (system.led_vmg8825_wireguard)."
+	else
+		echo "Bound '${led}' -> netdev (${iface}: link+tx+rx)."
+	fi
+}
+
+persist_usb_uci() {
+	_led="$1"
+	_trig="$2"
+	if ! command -v "$UCI_BIN" >/dev/null 2>&1; then
+		echo "Error: uci not found; cannot persist LED preset." >&2
+		return 1
+	fi
+	"$UCI_BIN" -q delete system.led_vmg8825_usb || true
+	"$UCI_BIN" set system.led_vmg8825_usb='led' || return 1
+	"$UCI_BIN" set system.led_vmg8825_usb.name='USB' || return 1
+	"$UCI_BIN" set system.led_vmg8825_usb.sysfs="$_led" || return 1
+	"$UCI_BIN" set system.led_vmg8825_usb.trigger="$_trig" || return 1
+	if [ "$_trig" = "usbport" ] && [ -d "${LED_DIR}/${_led}/ports" ]; then
+		for _p in "${LED_DIR}/${_led}/ports"/*; do
+			[ -e "$_p" ] || continue
+			"$UCI_BIN" add_list system.led_vmg8825_usb.port="${_p##*/}" || return 1
+		done
+	fi
+	"$UCI_BIN" commit system || return 1
 }
 
 cmd_preset_usb() {
-	led="${1:-}"
+	persist=0
+	led=""
+	for arg in "$@"; do
+		case "$arg" in
+			--persist) persist=1 ;;
+			-*)
+				echo "Error: unknown option '${arg}' for preset usb" >&2
+				return 1
+				;;
+			*)
+				if [ -z "$led" ]; then
+					led="$arg"
+				fi
+				;;
+		esac
+	done
 	board=$(get_board)
 
 	if [ -z "$led" ]; then
@@ -305,19 +416,34 @@ cmd_preset_usb() {
 				printf '1\n' > "$p" 2>/dev/null && port_count=$((port_count + 1))
 			done
 		fi
-		echo "Bound '${led}' -> usbport (${port_count} USB port(s) monitored)."
+		if [ "$persist" = "1" ]; then
+			persist_usb_uci "$led" "usbport" || return 1
+			echo "Bound '${led}' -> usbport (${port_count} USB port(s) monitored) and persisted to UCI (system.led_vmg8825_usb)."
+		else
+			echo "Bound '${led}' -> usbport (${port_count} USB port(s) monitored)."
+		fi
 		return 0
 	fi
 
 	if trigger_supported "$led" "disk-activity"; then
 		set_trigger "$led" "disk-activity" || return 1
-		echo "Bound '${led}' -> disk-activity."
+		if [ "$persist" = "1" ]; then
+			persist_usb_uci "$led" "disk-activity" || return 1
+			echo "Bound '${led}' -> disk-activity and persisted to UCI (system.led_vmg8825_usb)."
+		else
+			echo "Bound '${led}' -> disk-activity."
+		fi
 		return 0
 	fi
 
 	if trigger_supported "$led" "usb-host"; then
 		set_trigger "$led" "usb-host" || return 1
-		echo "Bound '${led}' -> usb-host."
+		if [ "$persist" = "1" ]; then
+			persist_usb_uci "$led" "usb-host" || return 1
+			echo "Bound '${led}' -> usb-host and persisted to UCI (system.led_vmg8825_usb)."
+		else
+			echo "Bound '${led}' -> usb-host."
+		fi
 		return 0
 	fi
 
@@ -391,7 +517,7 @@ case "$cmd" in
 		[ "$#" -gt 0 ] && shift
 		case "$sub" in
 			default)
-				cmd_preset_default
+				cmd_preset_default "$@"
 				;;
 			wireguard)
 				cmd_preset_wireguard "$@"

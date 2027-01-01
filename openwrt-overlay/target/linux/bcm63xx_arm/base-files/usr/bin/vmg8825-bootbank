@@ -11,6 +11,9 @@
 set -eu
 
 MTD_FILE="${VMG8825_MTD_FILE:-/proc/mtd}"
+MTD_SYSFS_DIR="${VMG8825_MTD_SYSFS_DIR:-/sys/class/mtd}"
+OFPART_PARAM_DIR="${VMG8825_OFPART_PARAM_DIR:-/sys/module/ofpart/parameters}"
+BOOTBANK_INFO_FILE="${VMG8825_BOOTBANK_INFO_FILE:-/var/run/vmg8825-bootbank.info}"
 DMESG_FILE="${VMG8825_DMESG_FILE:-}"
 ACTIVE_DIR_OVERRIDE="${VMG8825_ACTIVE_DIR:-}"
 BACKUP_DIR_OVERRIDE="${VMG8825_BACKUP_DIR:-}"
@@ -157,53 +160,111 @@ detect_oc_profile() {
 	echo "unknown"
 }
 
+detect_mtd_active_bank() {
+	for m in "$MTD_SYSFS_DIR"/mtd*; do
+		[ -r "$m/name" ] && [ -r "$m/offset" ] || continue
+		mname=$(cat "$m/name" 2>/dev/null || true)
+		[ "$mname" = "firmware" ] || continue
+		moff=$(cat "$m/offset" 2>/dev/null || true)
+		case "$moff" in
+			131072|0x20000|0x00020000)
+				printf '1'
+				return 0
+				;;
+			197132288|0xbc00000|0x0bc00000)
+				printf '2'
+				return 0
+				;;
+		esac
+	done
+	return 1
+}
+
 read_dmesg_banks() {
 	DMESG_B1=""
 	DMESG_B2=""
 	ACTIVE_BANK_NUM=""
 	BACKUP_BANK_NUM=""
 
+	mtd_bank=$(detect_mtd_active_bank || true)
+	if [ "$mtd_bank" = "1" ]; then
+		ACTIVE_BANK_NUM=1
+		BACKUP_BANK_NUM=2
+	elif [ "$mtd_bank" = "2" ]; then
+		ACTIVE_BANK_NUM=2
+		BACKUP_BANK_NUM=1
+	fi
+
+	if [ -d "$OFPART_PARAM_DIR" ]; then
+		if [ -z "$ACTIVE_BANK_NUM" ] && [ -r "$OFPART_PARAM_DIR/active_bank" ]; then
+			pbank=$(cat "$OFPART_PARAM_DIR/active_bank" 2>/dev/null || true)
+			if [ "$pbank" = "1" ]; then
+				ACTIVE_BANK_NUM=1
+				BACKUP_BANK_NUM=2
+			elif [ "$pbank" = "2" ]; then
+				ACTIVE_BANK_NUM=2
+				BACKUP_BANK_NUM=1
+			fi
+		fi
+		if [ -r "$OFPART_PARAM_DIR/bank1_cferam" ]; then
+			pb1=$(cat "$OFPART_PARAM_DIR/bank1_cferam" 2>/dev/null || true)
+			if is_uint "$pb1"; then
+				DMESG_B1=$(printf '%03d' "$(strip_leading_zeros "$pb1")")
+			fi
+		fi
+		if [ -r "$OFPART_PARAM_DIR/bank2_cferam" ]; then
+			pb2=$(cat "$OFPART_PARAM_DIR/bank2_cferam" 2>/dev/null || true)
+			if is_uint "$pb2"; then
+				DMESG_B2=$(printf '%03d' "$(strip_leading_zeros "$pb2")")
+			fi
+		fi
+	fi
+
+	lines=""
 	if [ -n "$DMESG_FILE" ]; then
-		[ -r "$DMESG_FILE" ] || return 0
-		lines=$(grep 'ofpart_bcm4908: bank ' "$DMESG_FILE" 2>/dev/null || true)
-	else
+		[ -r "$DMESG_FILE" ] && lines=$(grep 'ofpart_bcm4908: bank ' "$DMESG_FILE" 2>/dev/null || true)
+	elif [ -s "$BOOTBANK_INFO_FILE" ]; then
+		lines=$(grep 'ofpart_bcm4908: bank ' "$BOOTBANK_INFO_FILE" 2>/dev/null || true)
+	elif [ -z "$ACTIVE_BANK_NUM" ] || { [ -z "$DMESG_B1" ] && [ -z "$DMESG_B2" ]; }; then
 		lines=$(dmesg 2>/dev/null | grep 'ofpart_bcm4908: bank ' || true)
 	fi
 
-	[ -n "$lines" ] || return 0
-
-	parsed=$(printf '%s\n' "$lines" | awk '
-		/ofpart_bcm4908: bank 1 / {
-			for (i = 1; i <= NF; i++) {
-				if ($i ~ /^cferam=[0-9][0-9][0-9]$/) b1 = substr($i, 8)
+	if [ -n "$lines" ]; then
+		parsed=$(printf '%s\n' "$lines" | awk '
+			/ofpart_bcm4908: bank 1 / {
+				for (i = 1; i <= NF; i++) {
+					if ($i ~ /^cferam=[0-9][0-9][0-9]$/) b1 = substr($i, 8)
+				}
 			}
-		}
-		/ofpart_bcm4908: bank 2 / {
-			for (i = 1; i <= NF; i++) {
-				if ($i ~ /^cferam=[0-9][0-9][0-9]$/) b2 = substr($i, 8)
+			/ofpart_bcm4908: bank 2 / {
+				for (i = 1; i <= NF; i++) {
+					if ($i ~ /^cferam=[0-9][0-9][0-9]$/) b2 = substr($i, 8)
+				}
 			}
-		}
-		END {
-			printf "%s %s\n", (b1 != "" ? b1 : "-"), (b2 != "" ? b2 : "-")
-		}
-	')
-	set -- $parsed
-	[ "${1:-}" != "-" ] && DMESG_B1="${1:-}"
-	[ "${2:-}" != "-" ] && DMESG_B2="${2:-}"
+			END {
+				printf "%s %s\n", (b1 != "" ? b1 : "-"), (b2 != "" ? b2 : "-")
+			}
+		')
+		set -- $parsed
+		[ -z "$DMESG_B1" ] && [ "${1:-}" != "-" ] && DMESG_B1="${1:-}"
+		[ -z "$DMESG_B2" ] && [ "${2:-}" != "-" ] && DMESG_B2="${2:-}"
+	fi
 
-	if [ -n "$DMESG_B1" ] && [ -z "$DMESG_B2" ]; then
-		ACTIVE_BANK_NUM=1
-		BACKUP_BANK_NUM=2
-	elif [ -z "$DMESG_B1" ] && [ -n "$DMESG_B2" ]; then
-		ACTIVE_BANK_NUM=2
-		BACKUP_BANK_NUM=1
-	elif [ -n "$DMESG_B1" ] && [ -n "$DMESG_B2" ]; then
-		if cferam_beats "$DMESG_B2" "$DMESG_B1"; then
-			ACTIVE_BANK_NUM=2
-			BACKUP_BANK_NUM=1
-		else
+	if [ -z "$ACTIVE_BANK_NUM" ]; then
+		if [ -n "$DMESG_B1" ] && [ -z "$DMESG_B2" ]; then
 			ACTIVE_BANK_NUM=1
 			BACKUP_BANK_NUM=2
+		elif [ -z "$DMESG_B1" ] && [ -n "$DMESG_B2" ]; then
+			ACTIVE_BANK_NUM=2
+			BACKUP_BANK_NUM=1
+		elif [ -n "$DMESG_B1" ] && [ -n "$DMESG_B2" ]; then
+			if cferam_beats "$DMESG_B2" "$DMESG_B1"; then
+				ACTIVE_BANK_NUM=2
+				BACKUP_BANK_NUM=1
+			else
+				ACTIVE_BANK_NUM=1
+				BACKUP_BANK_NUM=2
+			fi
 		fi
 	fi
 }

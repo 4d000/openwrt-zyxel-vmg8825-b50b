@@ -1,15 +1,24 @@
 #!/bin/sh
 
-[ "$ACTION" = "ifup" ] || [ "$ACTION" = "ifupdate" ] || exit 0
+. /lib/vmg8825-tuning.sh
+
+case "$ACTION" in
+ifdown)
+	vmg8825_update_lan_leds
+	exit 0
+	;;
+ifup|ifupdate)
+	;;
+*)
+	exit 0
+	;;
+esac
 
 (
 	sleep 3
-	[ -w /sys/class/net/eth0/queues/rx-0/rps_cpus ] && echo 1 > /sys/class/net/eth0/queues/rx-0/rps_cpus
-	for WDEV in /sys/class/net/*; do
-		[ -e "$WDEV/phy80211" ] && [ -w "$WDEV/queues/rx-0/rps_cpus" ] && echo 3 > "$WDEV/queues/rx-0/rps_cpus"
-	done
-	ETH_IRQ=$(awk -F: '/eth0/{gsub(/ /,"",$1); print $1; exit}' /proc/interrupts)
-	[ -n "$ETH_IRQ" ] && [ -w "/proc/irq/$ETH_IRQ/smp_affinity" ] && echo 2 > "/proc/irq/$ETH_IRQ/smp_affinity" 2>/dev/null || true
+	vmg8825_tune_eth0
+	vmg8825_tune_wifi_rps
+	vmg8825_update_lan_leds
 ) </dev/null >/dev/null 2>&1 &
 
 exit 0

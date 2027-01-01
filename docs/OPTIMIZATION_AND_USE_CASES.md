@@ -10,8 +10,9 @@ With **512 MiB DDR3 RAM**, **142 MiB writable UBIFS NAND**, a **dual-core 1.0 GH
 - **Country Code:** Always set your real regulatory country code (e.g. `IT`, `DE`, `US`) in **Network → Wireless → Advanced Settings**.
 - **5 GHz (BCM43664 4×4 AC — `radio0` on VMG8825, `radio1` on VMG8828 `0000:01:00.0`):**
   - Width: `80 MHz`, Channel: `36` (non-DFS) or `100` (DFS, higher TX power in EU/ETSI — requires CLM-enabled firmware).
-  - Security: **WPA2-PSK (CCMP)** with optional **802.11w Management Frame Protection = Optional** (`ieee80211w='1'`).
-  - *Note on WPA3:* Neither BCM43664 nor BCM43602 FullMAC firmware supports WPA3-SAE in AP mode (even Zyxel stock `V5.17` lacks AP SAE). Do not select WPA3-SAE in LuCI.
+  - Security: **WPA2-PSK (CCMP)** (`encryption='psk2'`) with `wpa_disable_eapol_key_retries='1'`.
+  - *Note on WPA3 & 802.11w PMF:* Neither `BCM43664` nor `BCM43602` (`brcmfmac` OEM firmware) advertises `AES-CMAC` (`BIP`) / 802.11w PMF ciphers or WPA3-SAE in AP mode (even Zyxel stock `V5.17` lacks AP SAE). Do **not** enable `ieee80211w` or select WPA3-SAE in LuCI.
+  - *Note on Multi-SSID (MBSS) & AP RX Echo:* Kernel patch `880-brcmfmac-fix-mbss-stop-start-ap.patch` fixes secondary MBSS AP `stop_ap` (using the per-BSS `bss` iovar instead of radio-wide `BRCMF_C_DOWN`) and re-enables secondary MBSS APs on primary `start_ap`, while `879-brcmfmac-drop-own-mac-ap-rx-echo.patch` drops AP own-MAC RX echo frames in `brcmf_netif_rx()` to silence `br-lan: received packet on phy0-ap0 with own address as source address` log spam. On encrypted multi-SSID setups, if a reload only touches the primary BSS, a full `wifi down radio0 && sleep 3 && wifi up radio0` is still recommended since firmware `WLC_DOWN` can clear secondary GTK keys.
 - **2.4 GHz (`radio1` BCM43602 3×3 N on VMG8825 / `radio0` BCM43664 4×4 N on VMG8828 `0001:01:00.0`):**
   - Width: `20 MHz` (best compatibility in crowded neighborhoods) or `40 MHz` (up to ~195 Mbps).
   - Channel: `1`, `6`, or `11`.
@@ -106,9 +107,10 @@ apk add kmod-fs-ext4 block-mount samba4-server luci-app-samba4
 Format a USB 3.0 SSD/HDD as `ext4` for best speed and reliability.
 
 ### E. Built-in Performance Tuning & Hardware Offload Coverage
-You do **not** need to manually tweak IRQ/RPS or firewall offloading — `etc/uci-defaults/99_vmg8825_perf`, `etc/init.d/vmg8825-irq`, `etc/hotplug.d/net/99-vmg8825-rps`, and `etc/sysctl.d/99-vmg8825.conf` automatically configure:
+You do **not** need to manually tweak IRQ/RPS or firewall offloading — `etc/uci-defaults/99_vmg8825_perf`, `etc/init.d/vmg8825-irq`, `etc/hotplug.d/net/99-vmg8825-rps`, `lib/vmg8825-tuning.sh`, and `etc/sysctl.d/99-vmg8825.conf` automatically configure:
 - **4-Core Broadcom Runner Hardware NAT** (`flow_offloading=1`, `flow_offloading_hw=1`) with `FLOW_OFFLOAD_XMIT_DIRECT` bridge bypass (`941+ Mbps` WAN↔LAN at `~6–7%` CPU).
-- **2-Stage Dual-Core Pipeline:** `eth0` IRQ pinned to `CPU1`, `eth0` RPS on `CPU0`, Wi-Fi RPS spread across `CPU0+CPU1`, and PL310 L2 cache + `DHDHDR` TX cache-sync fast-path for `brcmfmac`.
+- **2-Stage Dual-Core Pipeline & PCIe MSI Steering:** `eth0` IRQ pinned to `CPU1`, `eth0` RPS on `CPU0`, PCIe Wi-Fi MSI IRQs split across cores via `pcie-brcmstb` `brcm_msi_set_affinity()` + `vmg8825_tune_wifi_irq()` (`0000:` 5 GHz → `CPU0`, `0001:` 2.4 GHz → `CPU1`), Wi-Fi RPS spread across `CPU0+CPU1`, and PL310 L2 cache + `DHDHDR` TX cache-sync fast-path for `brcmfmac`.
+- **Responsive `cpufreq/ondemand` Tuning:** Boot-time `up_threshold=50`, `sampling_down_factor=10`, and `io_is_busy=1` in `lib/vmg8825-tuning.sh` for fast ramp-up under bursty VPN/Wi-Fi/USB workloads.
 
 #### Live-Verified Runner Hardware Offload Scenarios
 You can inspect active offloaded flows and error counters live via `cat /sys/kernel/debug/bcm63138_rdp/hwnat` or `vmg8825-diag` (see [docs/TINKERING_AND_HARDWARE.md](TINKERING_AND_HARDWARE.md#5-verifying-hardware-offload--performance-live)):
